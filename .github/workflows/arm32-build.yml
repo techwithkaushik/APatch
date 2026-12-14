@@ -8,6 +8,7 @@ on:
       - 'app/**'
       - 'apd/**'
       - 'build.gradle.kts'
+      - 'settings.gradle.kts'
       - 'gradle/**'
       - 'version.properties'
   pull_request:
