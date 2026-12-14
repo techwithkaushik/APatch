@@ -339,7 +339,7 @@ tasks.register<Exec>("cargoBuild") {
     // vendored Lua's LUA_USE_LINUX implementation.
     val ndkArgs = mutableListOf("ndk", "-t", apatchAbi)
     if (apatchAbi == "armeabi-v7a") {
-        ndkArgs.addAll(listOf("-p", "26"))
+        ndkArgs.addAll(listOf("--platform", "26"))
     }
     ndkArgs.addAll(listOf("build", "--release"))
     args(*ndkArgs.toTypedArray())
