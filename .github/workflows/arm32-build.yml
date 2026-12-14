@@ -66,7 +66,7 @@ jobs:
 
       - name: Build ARM32 debug APK
         run: |
-          ./gradlew --no-daemon -PapatchAbi=armeabi-v7a clean assembleDebug
+          ./gradlew --no-daemon -PapatchAbi=armeabi-v7a -PapatchSkipKernelPatchDownloads=true clean assembleDebug
 
       - name: Verify APK ABI contents
         shell: bash
