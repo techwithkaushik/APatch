@@ -40,7 +40,18 @@ fn ver_and_cmd(cmd: c_long) -> c_long {
     let version_code: u32 = ((KP_MAJOR << 16) + (KP_MINOR << 8) + KP_PATCH)
         .try_into()
         .unwrap();
-    ((version_code as c_long) << 32) | (0x1158 << 16) | (cmd & 0xFFFF)
+    #[cfg(target_pointer_width = "64")]
+    {
+        ((version_code as c_long) << 32) | (0x1158 << 16) | (cmd & 0xFFFF)
+    }
+    #[cfg(target_pointer_width = "32")]
+    {
+        // The current kernel dispatcher validates only the low 16-bit command.
+        // The legacy version field occupies bits 32..63 and cannot be carried
+        // in an AArch32 syscall long; retain the protocol marker and command.
+        let _ = version_code;
+        (0x1158 << 16) | (cmd & 0xFFFF)
+    }
 }
 
 fn sc_su_revoke_uid(key: &CStr, uid: uid_t) -> c_long {
