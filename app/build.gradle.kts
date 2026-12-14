@@ -125,7 +125,7 @@ android {
             }
         }
         buildConfigField("String", "buildKPV", "\"$kernelPatchVersion\"")
-        buildConfigField("boolean", "isArm32Build", apatchAbi == "armeabi-v7a" ? "true" : "false")
+        buildConfigField("boolean", "isArm32Build", if (apatchAbi == "armeabi-v7a") "true" else "false")
         base.archivesName = "APatch_${managerVersionCode}_${managerVersionName}_${branchName}"
     }
 
