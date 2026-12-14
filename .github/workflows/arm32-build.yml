@@ -34,8 +34,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          # The version code is epoch + git commit count; a shallow clone
-          # incorrectly produces 10201 instead of the current 11307.
+          # Use full history so the APK receives the current repository version.
           fetch-depth: 0
 
       - name: Setup Java
@@ -67,7 +66,7 @@ jobs:
 
       - name: Build ARM32 debug APK
         run: |
-          ./gradlew --no-daemon -PapatchAbi=armeabi-v7a -PmanagerVersionCode=11307 clean assembleDebug
+          ./gradlew --no-daemon -PapatchAbi=armeabi-v7a clean assembleDebug
 
       - name: Verify APK ABI contents
         shell: bash
