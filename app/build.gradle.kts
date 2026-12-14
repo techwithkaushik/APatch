@@ -30,6 +30,13 @@ val apdRustTarget: String = when (apatchAbi) {
     else -> error("Unsupported APatch ABI: $apatchAbi")
 }
 
+// Match upstream APatch integration: normal preBuild downloads the KernelPatch
+// payloads for the selected ABI from the corresponding KernelPatch release.
+// This opt-out is only for app/JNI smoke builds while ARM32 payloads are ported.
+val skipKernelPatchDownloads: Boolean =
+    providers.gradleProperty("apatchSkipKernelPatchDownloads").map(String::toBoolean).orElse(false).get()
+val kernelPatchAssetSuffix: String = if (apatchAbi == "armeabi-v7a") "-arm32" else ""
+
 apksign {
     storeFileProperty = "KEYSTORE_FILE"
     storePasswordProperty = "KEYSTORE_PASSWORD"
@@ -261,15 +268,15 @@ fun downloadFileRetry(url: String, destFile: File, maxRetries: Int = 6) {
 
 registerDownloadTask(
     taskName = "downloadKpimg",
-    srcUrl = "https://github.com/bmax121/KernelPatch/releases/download/$kernelPatchVersion/kpimg-android",
+    srcUrl = "https://github.com/bmax121/KernelPatch/releases/download/$kernelPatchVersion/kpimg-android$kernelPatchAssetSuffix",
     destPath = "${project.projectDir}/src/main/assets/kpimg",
     project = project
 )
 
 registerDownloadTask(
     taskName = "downloadKptools",
-    srcUrl = "https://github.com/bmax121/KernelPatch/releases/download/$kernelPatchVersion/kptools-android",
-    destPath = "${project.projectDir}/libs/arm64-v8a/libkptools.so",
+    srcUrl = "https://github.com/bmax121/KernelPatch/releases/download/$kernelPatchVersion/kptools-android$kernelPatchAssetSuffix",
+    destPath = "${project.projectDir}/libs/$apatchAbi/libkptools.so",
     project = project
 )
 
@@ -277,8 +284,8 @@ registerDownloadTask(
 // TODO: Remove in future
 registerDownloadTask(
     taskName = "downloadCompatKpatch",
-    srcUrl = "https://github.com/bmax121/KernelPatch/releases/download/0.10.7/kpatch-android",
-    destPath = "${project.projectDir}/libs/arm64-v8a/libkpatch.so",
+    srcUrl = "https://github.com/bmax121/KernelPatch/releases/download/0.10.7/kpatch-android$kernelPatchAssetSuffix",
+    destPath = "${project.projectDir}/libs/$apatchAbi/libkpatch.so",
     project = project
 )
 
@@ -319,15 +326,19 @@ tasks.register<Copy>("mergeScripts") {
 
 tasks.getByName("preBuild").dependsOn("mergeScripts")
 
-// KernelPatch 0.14.0 publishes ARM64 Android payloads only. Never package
-// those payloads in an ARM32 APK: they cannot run on a 32-bit userspace/kernel.
-if (apatchAbi == "arm64-v8a") {
+// Normal builds use the same release-artifact integration as upstream APatch.
+// ARM32 release assets must be published by KernelPatch before a patch-capable
+// ARM32 APK can be built. Use the explicit opt-out only for app/JNI smoke tests.
+if (!skipKernelPatchDownloads) {
     tasks.getByName("preBuild").dependsOn(
         "downloadKpimg",
         "downloadKptools",
         "downloadCompatKpatch",
-        "downloadJailbreakKo",
     )
+    // KernelPatch currently publishes Jailbreak KOs for ARM64 only.
+    if (apatchAbi == "arm64-v8a") {
+        tasks.getByName("preBuild").dependsOn("downloadJailbreakKo")
+    }
 }
 
 // https://github.com/bbqsrc/cargo-ndk
