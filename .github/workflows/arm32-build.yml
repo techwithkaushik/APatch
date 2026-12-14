@@ -34,6 +34,9 @@ jobs:
         uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          # The version code is epoch + git commit count; a shallow clone
+          # incorrectly produces 10201 instead of the current 11307.
+          fetch-depth: 0
 
       - name: Setup Java
         uses: actions/setup-java@v5
