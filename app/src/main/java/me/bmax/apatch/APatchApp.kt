@@ -299,11 +299,19 @@ class APApplication : Application(), Thread.UncaughtExceptionHandler {
         }
         apApp = this
 
-        val isArm64 = Build.SUPPORTED_ABIS.any { it == "arm64-v8a" }
-        if (!isArm64) {
-            Toast.makeText(applicationContext, "Unsupported architecture!", Toast.LENGTH_LONG)
+        // The experimental ARM32 flavor is intentionally built for armeabi-v7a.
+        // Do not apply the legacy ARM64-only startup guard to that flavor: doing so
+        // terminates the Application before MainActivity can leave the splash screen.
+        val runtimeMatchesBuild = if (BuildConfig.isArm32Build) {
+            Build.SUPPORTED_ABIS.any { it == "armeabi-v7a" }
+        } else {
+            Build.SUPPORTED_ABIS.any { it == "arm64-v8a" }
+        }
+        if (!runtimeMatchesBuild) {
+            Log.e(TAG, "Unsupported runtime ABI for this APK: ${Build.SUPPORTED_ABIS.contentToString()}")
+            Toast.makeText(applicationContext, "Unsupported device architecture for this build", Toast.LENGTH_LONG)
                 .show()
-            Thread.sleep(5000)
+            Thread.sleep(1500)
             exitProcess(0)
         }
 
