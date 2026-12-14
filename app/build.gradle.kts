@@ -22,6 +22,13 @@ val managerVersionCode: Int = rootProject.extra["managerVersionCode"] as Int
 val managerVersionName: String = rootProject.extra["managerVersionName"] as String
 val branchName: String = rootProject.extra["branchName"] as String
 val kernelPatchVersion: String = rootProject.extra["kernelPatchVersion"] as String
+// Select one Android ABI per build. Defaults to the original ARM64 behavior.
+val apatchAbi: String = providers.gradleProperty("apatchAbi").orElse("arm64-v8a").get()
+val apdRustTarget: String = when (apatchAbi) {
+    "arm64-v8a" -> "aarch64-linux-android"
+    "armeabi-v7a" -> "armv7-linux-androideabi"
+    else -> error("Unsupported APatch ABI: $apatchAbi")
+}
 
 apksign {
     storeFileProperty = "KEYSTORE_FILE"
@@ -108,13 +115,13 @@ android {
         targetSdk = androidTargetSdkVersion
         versionCode = managerVersionCode
         versionName = managerVersionName
-        ndk.abiFilters.addAll(arrayOf("arm64-v8a"))
+        ndk.abiFilters.add(apatchAbi)
         externalNativeBuild {
             cmake {
                 cppFlags += baseFlags + "-std=c++2b"
                 cFlags += baseFlags + "-std=c2x"
                 arguments += baseArgs
-                abiFilters("arm64-v8a")
+                abiFilters(apatchAbi)
             }
         }
         buildConfigField("String", "buildKPV", "\"$kernelPatchVersion\"")
@@ -321,14 +328,14 @@ tasks.getByName("preBuild").dependsOn(
 // cargo ndk -t arm64-v8a build --release
 tasks.register<Exec>("cargoBuild") {
     executable("cargo")
-    args("ndk", "-t", "arm64-v8a", "build", "--release")
+    args("ndk", "-t", apatchAbi, "build", "--release")
     workingDir("${project.rootDir}/apd")
 }
 
 tasks.register<Copy>("buildApd") {
     dependsOn("cargoBuild")
-    from("${project.rootDir}/apd/target/aarch64-linux-android/release/apd")
-    into("${project.projectDir}/libs/arm64-v8a")
+    from("${project.rootDir}/apd/target/$apdRustTarget/release/apd")
+    into("${project.projectDir}/libs/$apatchAbi")
     rename("apd", "libapd.so")
 }
 
@@ -346,7 +353,7 @@ tasks.register<Exec>("cargoClean") {
 
 tasks.register<Delete>("apdClean") {
     dependsOn("cargoClean")
-    delete(file("${project.projectDir}/libs/arm64-v8a/libapd.so"))
+    delete(file("${project.projectDir}/libs/$apatchAbi/libapd.so"))
 }
 
 tasks.clean {
