@@ -38,6 +38,7 @@ shift 2
 # Check for dependencies
 
 command -v ./kptools >/dev/null 2>&1 || { >&2 echo "- Command kptools not found!"; exit 1; }
+[ -f ./kpimg ] || { >&2 echo "- KernelPatch image (kpimg) not found!"; exit 1; }
 
 if [ ! -f kernel ]; then
 echo "- Unpacking boot image"
@@ -48,7 +49,7 @@ patch_rc=$?
 set +x
   if [ $patch_rc -ne 0 ]; then
     >&2 echo "- Unpack error: $patch_rc"
-    exit $?
+    exit "$patch_rc"
   fi
 fi
 
@@ -78,21 +79,22 @@ set +x
 
 if [ $patch_rc -ne 0 ]; then
   >&2 echo "- Patch kernel error: $patch_rc"
-  exit $?
+  exit "$patch_rc"
 fi
 
 echo "- Repacking boot image"
 ./kptools repack "$BOOTIMAGE"
+repack_rc=$?
 
-if [ ! $(./kptools -i kernel.ori -f | grep CONFIG_KALLSYMS_ALL=y) ]; then
+if ! ./kptools -i kernel.ori -f | grep -q CONFIG_KALLSYMS_ALL=y; then
 	echo "- Detected CONFIG_KALLSYMS_ALL is not set!"
 	echo "- APatch has patched but maybe your device won't boot."
 	echo "- Make sure you have original boot image backup."
 fi
 
-if [ $? -ne 0 ]; then
-  >&2 echo "- Repack error: $?"
-  exit $?
+if [ "$repack_rc" -ne 0 ]; then
+  >&2 echo "- Repack error: $repack_rc"
+  exit "$repack_rc"
 fi
 
 if [ "$FLASH_TO_DEVICE" = "true" ]; then
