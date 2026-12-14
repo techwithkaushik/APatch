@@ -75,36 +75,9 @@ jobs:
           APK=$(find app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' -print -quit)
           test -n "$APK"
           unzip -Z1 "$APK" | tee apk-entries.txt
-          grep -q '^lib/armeabi-v7a/libandroidx.graphics.path.so
-
-      - name: Upload ARM32 experimental APK
-        uses: actions/upload-artifact@v7
-        with:
-          name: APatch-ARM32-Experimental
-          path: app/build/outputs/apk/debug/*.apk
-          if-no-files-found: error
-          retention-days: 14
- apk-entries.txt
-          grep -q '^lib/armeabi-v7a/libapjni.so
-
-      - name: Upload ARM32 experimental APK
-        uses: actions/upload-artifact@v7
-        with:
-          name: APatch-ARM32-Experimental
-          path: app/build/outputs/apk/debug/*.apk
-          if-no-files-found: error
-          retention-days: 14
- apk-entries.txt
-          grep -q '^lib/armeabi-v7a/libapd.so
-
-      - name: Upload ARM32 experimental APK
-        uses: actions/upload-artifact@v7
-        with:
-          name: APatch-ARM32-Experimental
-          path: app/build/outputs/apk/debug/*.apk
-          if-no-files-found: error
-          retention-days: 14
- apk-entries.txt
+          grep -q '^lib/armeabi-v7a/libandroidx.graphics.path.so$' apk-entries.txt
+          grep -q '^lib/armeabi-v7a/libapjni.so$' apk-entries.txt
+          grep -q '^lib/armeabi-v7a/libapd.so$' apk-entries.txt
           if grep -q '^lib/arm64-v8a/' apk-entries.txt; then
             echo "Unexpected ARM64 native library in ARM32 APK" >&2
             exit 1
@@ -119,16 +92,7 @@ jobs:
               echo "Not yet available for ARM32: $tool"
             fi
           done
-          if ! grep -q '^assets/kpimg
-
-      - name: Upload ARM32 experimental APK
-        uses: actions/upload-artifact@v7
-        with:
-          name: APatch-ARM32-Experimental
-          path: app/build/outputs/apk/debug/*.apk
-          if-no-files-found: error
-          retention-days: 14
- apk-entries.txt; then
+          if ! grep -q '^assets/kpimg$' apk-entries.txt; then
             echo "KernelPatch kpimg payload is not present for ARM32; boot patching remains unavailable."
           fi
           echo "Verified ARM32 installable APK (experimental; boot patching requires all native tools and kpimg): $APK"
