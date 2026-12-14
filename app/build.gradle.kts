@@ -342,7 +342,7 @@ tasks.register<Exec>("cargoBuild") {
         ndkArgs.addAll(listOf("-p", "26"))
     }
     ndkArgs.addAll(listOf("build", "--release"))
-    args(ndkArgs)
+    args(*ndkArgs.toTypedArray())
     workingDir("${project.rootDir}/apd")
 }
 
