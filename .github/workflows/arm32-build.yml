@@ -1,0 +1,89 @@
+name: ARM32 Experimental Build
+
+on:
+  push:
+    branches: [ "arm32-port" ]
+    paths:
+      - '.github/workflows/arm32-build.yml'
+      - 'app/**'
+      - 'apd/**'
+      - 'build.gradle.kts'
+      - 'gradle/**'
+      - 'version.properties'
+  pull_request:
+    branches: [ "main" ]
+    paths:
+      - '.github/workflows/arm32-build.yml'
+      - 'app/**'
+      - 'apd/**'
+      - 'build.gradle.kts'
+      - 'gradle/**'
+      - 'version.properties'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  arm32-build:
+    name: Build armeabi-v7a APK and APD
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Setup Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: jetbrains
+          java-version: 21
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: ''
+
+      - name: Install ARM32 Rust and Android toolchains
+        run: |
+          rustup default stable
+          rustup target add armv7-linux-androideabi
+          cargo install cargo-ndk
+          sdkmanager "ndk;29.0.14206865" "cmake;3.28.0"
+
+      - name: Cache Rust
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apd
+          cache-targets: false
+
+      - name: Build ARM32 debug APK
+        run: |
+          ./gradlew --no-daemon -PapatchAbi=armeabi-v7a clean assembleDebug
+
+      - name: Verify APK ABI contents
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK=$(find app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' -print -quit)
+          test -n "$APK"
+          unzip -Z1 "$APK" | tee apk-entries.txt
+          grep -q '^lib/armeabi-v7a/libapjni.so$' apk-entries.txt
+          grep -q '^lib/armeabi-v7a/libapd.so$' apk-entries.txt
+          if grep -q '^lib/arm64-v8a/' apk-entries.txt; then
+            echo "Unexpected ARM64 native library in ARM32 APK" >&2
+            exit 1
+          fi
+          echo "Verified ARM32 APK: $APK"
+
+      - name: Upload ARM32 experimental APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: APatch-ARM32-Experimental
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
