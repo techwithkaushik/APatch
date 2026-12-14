@@ -11,3 +11,12 @@ rustflags = [
     # hide staticlib symbols from dynamic export (-fvisibility=hidden analogue)
     "-C", "link-arg=-Wl,--exclude-libs,ALL",
 ]
+
+# Keep the same linker size options for the 32-bit ARM Android target.
+[target.armv7-linux-androideabi]
+rustflags = [
+    "-C", "link-arg=-Wl,--gc-sections",
+    "-C", "link-arg=-Wl,--icf=all",
+    "-C", "link-arg=-Wl,--build-id=none",
+    "-C", "link-arg=-Wl,--exclude-libs,ALL",
+]
