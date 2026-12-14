@@ -53,14 +53,14 @@ set +x
   fi
 fi
 
-if [ ! $(./kptools -i kernel -f | grep CONFIG_KALLSYMS=y) ]; then
+if ! ./kptools -i kernel -f | grep -q CONFIG_KALLSYMS=y; then
 	echo "- Patcher has Aborted!"
 	echo "- APatch requires CONFIG_KALLSYMS to be Enabled."
 	echo "- But your kernel seems NOT enabled it."
-	exit 0
+	exit 1
 fi
 
-if [  $(./kptools -i kernel -l | grep patched=false) ]; then
+if ./kptools -i kernel -l | grep -q patched=false; then
 	echo "- Backing boot.img "
   cp "$BOOTIMAGE" "ori.img" >/dev/null 2>&1
 fi
@@ -102,9 +102,10 @@ if [ "$FLASH_TO_DEVICE" = "true" ]; then
   if [ -b "$BOOTIMAGE" ] || [ -c "$BOOTIMAGE" ] && [ -f "new-boot.img" ]; then
     echo "- Flashing new boot image"
     flash_image new-boot.img "$BOOTIMAGE"
-    if [ $? -ne 0 ]; then
-      >&2 echo "- Flash error: $?"
-      exit $?
+    flash_rc=$?
+    if [ "$flash_rc" -ne 0 ]; then
+      >&2 echo "- Flash error: $flash_rc"
+      exit "$flash_rc"
     fi
   fi
 
