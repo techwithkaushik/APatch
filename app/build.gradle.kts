@@ -36,6 +36,7 @@ val apdRustTarget: String = when (apatchAbi) {
 val skipKernelPatchDownloads: Boolean =
     providers.gradleProperty("apatchSkipKernelPatchDownloads").map(String::toBoolean).orElse(false).get()
 val kernelPatchAssetSuffix: String = if (apatchAbi == "armeabi-v7a") "-arm32" else ""
+val compatKpatchVersion: String = if (apatchAbi == "armeabi-v7a") kernelPatchVersion else "0.10.7"
 
 apksign {
     storeFileProperty = "KEYSTORE_FILE"
@@ -284,7 +285,7 @@ registerDownloadTask(
 // TODO: Remove in future
 registerDownloadTask(
     taskName = "downloadCompatKpatch",
-    srcUrl = "https://github.com/bmax121/KernelPatch/releases/download/0.10.7/kpatch-android$kernelPatchAssetSuffix",
+    srcUrl = "https://github.com/bmax121/KernelPatch/releases/download/$compatKpatchVersion/kpatch-android$kernelPatchAssetSuffix",
     destPath = "${project.projectDir}/libs/$apatchAbi/libkpatch.so",
     project = project
 )
