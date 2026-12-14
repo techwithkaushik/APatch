@@ -334,7 +334,15 @@ if (apatchAbi == "arm64-v8a") {
 // cargo ndk -t arm64-v8a build --release
 tasks.register<Exec>("cargoBuild") {
     executable("cargo")
-    args("ndk", "-t", apatchAbi, "build", "--release")
+    // APatch minSdk is 26. cargo-ndk otherwise defaults to API 21 for
+    // armeabi-v7a, where bionic does not declare fseeko/ftello used by
+    // vendored Lua's LUA_USE_LINUX implementation.
+    val ndkArgs = mutableListOf("ndk", "-t", apatchAbi)
+    if (apatchAbi == "armeabi-v7a") {
+        ndkArgs.addAll(listOf("-p", "26"))
+    }
+    ndkArgs.addAll(listOf("build", "--release"))
+    args(ndkArgs)
     workingDir("${project.rootDir}/apd")
 }
 
