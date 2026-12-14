@@ -93,16 +93,43 @@ fn sc_kstorage_write(
     if key.to_bytes().is_empty() {
         return (-EINVAL).into();
     }
-    unsafe {
-        syscall(
-            __NR_SUPERCALL,
-            key.as_ptr(),
-            ver_and_cmd(SUPERCALL_KSTORAGE_WRITE),
-            gid as c_long,
-            did as c_long,
-            data,
-            (((offset as i64) << 32) | (dlen as i64)) as c_long,
-        ) as c_long
+    #[cfg(target_pointer_width = "64")]
+    {
+        unsafe {
+            syscall(
+                __NR_SUPERCALL,
+                key.as_ptr(),
+                ver_and_cmd(SUPERCALL_KSTORAGE_WRITE),
+                gid as c_long,
+                did as c_long,
+                data,
+                (((offset as i64) << 32) | (dlen as i64)) as c_long,
+            ) as c_long
+        }
+    }
+    #[cfg(target_pointer_width = "32")]
+    {
+        // The legacy kstorage ABI packs offset/dlen into one 64-bit long.
+        // APatch's ARM32 exclude-list write uses offset=0 and a 32-bit UID
+        // as did; reject other values instead of silently truncating them.
+        if offset != 0 || dlen <= 0 {
+            return (-EINVAL).into();
+        }
+        let did: c_long = match c_long::try_from(did) {
+            Ok(value) => value,
+            Err(_) => return (-EINVAL).into(),
+        };
+        unsafe {
+            syscall(
+                __NR_SUPERCALL,
+                key.as_ptr(),
+                ver_and_cmd(SUPERCALL_KSTORAGE_WRITE),
+                gid as c_long,
+                did,
+                data,
+                dlen as c_long,
+            ) as c_long
+        }
     }
 }
 
