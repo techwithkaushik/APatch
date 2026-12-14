@@ -125,6 +125,7 @@ android {
             }
         }
         buildConfigField("String", "buildKPV", "\"$kernelPatchVersion\"")
+        buildConfigField("boolean", "isArm32Build", apatchAbi == "armeabi-v7a" ? "true" : "false")
         base.archivesName = "APatch_${managerVersionCode}_${managerVersionName}_${branchName}"
     }
 
@@ -316,13 +317,18 @@ tasks.register<Copy>("mergeScripts") {
     }
 }
 
-tasks.getByName("preBuild").dependsOn(
-    "downloadKpimg",
-    "downloadKptools",
-    "downloadCompatKpatch",
-    "downloadJailbreakKo",
-    "mergeScripts",
-)
+tasks.getByName("preBuild").dependsOn("mergeScripts")
+
+// KernelPatch 0.14.0 publishes ARM64 Android payloads only. Never package
+// those payloads in an ARM32 APK: they cannot run on a 32-bit userspace/kernel.
+if (apatchAbi == "arm64-v8a") {
+    tasks.getByName("preBuild").dependsOn(
+        "downloadKpimg",
+        "downloadKptools",
+        "downloadCompatKpatch",
+        "downloadJailbreakKo",
+    )
+}
 
 // https://github.com/bbqsrc/cargo-ndk
 // cargo ndk -t arm64-v8a build --release
