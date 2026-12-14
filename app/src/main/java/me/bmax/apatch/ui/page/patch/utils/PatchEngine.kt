@@ -51,7 +51,24 @@ class PatchEngine(
 
         val execs = listOf("libkptools.so", "libbusybox.so", "libkpatch.so", "libbootctl.so")
         val info = apApp.applicationInfo
-        val libs = File(info.nativeLibraryDir).listFiles { _, name -> execs.contains(name) } ?: emptyArray()
+        val nativeLibDir = File(info.nativeLibraryDir)
+        val missingExecutables = execs.filterNot { File(nativeLibDir, it).isFile }
+        if (missingExecutables.isNotEmpty()) {
+            val message = buildString {
+                append("Boot image patching is unavailable for this build. Missing native tools: ")
+                append(missingExecutables.joinToString())
+                append(". These tools must be built for the device ABI; ARM64 binaries cannot be used by ARM32.")
+            }
+            onError(message)
+            throw IOException(message)
+        }
+        if ("kpimg" !in (apApp.assets.list("") ?: emptyArray())) {
+            val message = "Boot image patching is unavailable: the KernelPatch kpimg payload is missing for this ABI."
+            onError(message)
+            throw IOException(message)
+        }
+
+        val libs = execs.map { File(nativeLibDir, it) }
 
         for (lib in libs) {
             val name = lib.name.substring(3, lib.name.length - 3)
