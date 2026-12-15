@@ -22,6 +22,12 @@ val managerVersionCode: Int = rootProject.extra["managerVersionCode"] as Int
 val managerVersionName: String = rootProject.extra["managerVersionName"] as String
 val branchName: String = rootProject.extra["branchName"] as String
 val kernelPatchVersion: String = rootProject.extra["kernelPatchVersion"] as String
+// Resolve KernelPatch payloads from the maintained fork, like upstream APatch
+// resolves assets from its KernelPatch release. Override with
+// -PkernelPatchReleaseRepo=owner/repo when testing another compatible release.
+val kernelPatchReleaseRepo: String = providers.gradleProperty("kernelPatchReleaseRepo")
+    .orElse("techwithkaushik/KernelPatch").get()
+val kernelPatchReleaseBaseUrl: String = "https://github.com/$kernelPatchReleaseRepo/releases/download"
 // Select one Android ABI per build. Defaults to the original ARM64 behavior.
 val apatchAbi: String = providers.gradleProperty("apatchAbi").orElse("arm64-v8a").get()
 val apdRustTarget: String = when (apatchAbi) {
@@ -269,14 +275,14 @@ fun downloadFileRetry(url: String, destFile: File, maxRetries: Int = 6) {
 
 registerDownloadTask(
     taskName = "downloadKpimg",
-    srcUrl = "https://github.com/bmax121/KernelPatch/releases/download/$kernelPatchVersion/kpimg-android$kernelPatchAssetSuffix",
+    srcUrl = "$kernelPatchReleaseBaseUrl/$kernelPatchVersion/kpimg-android$kernelPatchAssetSuffix",
     destPath = "${project.projectDir}/src/main/assets/kpimg",
     project = project
 )
 
 registerDownloadTask(
     taskName = "downloadKptools",
-    srcUrl = "https://github.com/bmax121/KernelPatch/releases/download/$kernelPatchVersion/kptools-android$kernelPatchAssetSuffix",
+    srcUrl = "$kernelPatchReleaseBaseUrl/$kernelPatchVersion/kptools-android$kernelPatchAssetSuffix",
     destPath = "${project.projectDir}/libs/$apatchAbi/libkptools.so",
     project = project
 )
@@ -285,7 +291,7 @@ registerDownloadTask(
 // TODO: Remove in future
 registerDownloadTask(
     taskName = "downloadCompatKpatch",
-    srcUrl = "https://github.com/bmax121/KernelPatch/releases/download/$compatKpatchVersion/kpatch-android$kernelPatchAssetSuffix",
+    srcUrl = "$kernelPatchReleaseBaseUrl/$compatKpatchVersion/kpatch-android$kernelPatchAssetSuffix",
     destPath = "${project.projectDir}/libs/$apatchAbi/libkpatch.so",
     project = project
 )
@@ -303,7 +309,7 @@ tasks.register("downloadJailbreakKo") {
         assetsDir.mkdirs()
         jailbreakKmis.forEach { kmi ->
             val srcUrl =
-                "https://github.com/bmax121/KernelPatch/releases/download/$kernelPatchVersion/${kmi}_kernelpatch.ko"
+                "$kernelPatchReleaseBaseUrl/$kernelPatchVersion/${kmi}_kernelpatch.ko"
             val destFile = File(assetsDir, "${kmi}_kernelpatch.ko")
             if (!destFile.exists()) {
                 println(" - Downloading $srcUrl to ${destFile.absolutePath}")
