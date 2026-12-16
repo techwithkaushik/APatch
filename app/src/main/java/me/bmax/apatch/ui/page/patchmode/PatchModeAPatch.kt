@@ -202,13 +202,13 @@ fun PatchModeAPatch(viewModel: PatchModeViewModel = viewModel()) {
             }
 
             if (!state.jailbreakBlocked) {
-                val radioOptions = remember(state.rootAvailable, state.isAbDevice) {
+                val radioOptions = remember(state.rootAvailable, state.isAbDevice, state.bootctlAvailable) {
                     buildList {
                         add(InstallMethod.SelectFile())
                         add(InstallMethod.ExtractOtaUrl)
                         if (state.rootAvailable) {
                             add(InstallMethod.DirectInstall)
-                            if (state.isAbDevice) add(InstallMethod.DirectInstallToInactiveSlot)
+                            if (state.isAbDevice && state.bootctlAvailable) add(InstallMethod.DirectInstallToInactiveSlot)
                         }
                     }
                 }
