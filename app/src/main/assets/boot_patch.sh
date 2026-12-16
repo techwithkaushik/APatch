@@ -126,14 +126,14 @@ mv kernel kernel.ori || {
 
 echo "- Patching kernel"
 
-set -x
+# Do not trace the kptools invocation: shell xtrace would expose the
+# user's SuperKey in the patch log. Keep the original argument and exit flow.
 if [ "$SUPERKEY" = "su" ]; then
   ./kptools -p -i kernel.ori -k kpimg -o kernel "$@"
 else
   ./kptools -p -i kernel.ori -S "$SUPERKEY" -k kpimg -o kernel "$@"
 fi
 patch_rc=$?
-set +x
 
 if [ $patch_rc -ne 0 ]; then
   >&2 echo "- Patch kernel error: $patch_rc"
