@@ -47,7 +47,6 @@ val skipKernelPatchDownloads: Boolean =
 val kernelPatchAbi: String = "arm64-v8a"
 val kernelPayloadAssetSuffix: String = ""
 val userspaceToolAssetSuffix: String = if (apatchAbi == "armeabi-v7a") "-arm32" else ""
-val compatKpatchVersion: String = if (apatchAbi == "armeabi-v7a") kernelPatchVersion else "0.10.7"
 
 /*
  * Exercise all supported userspace/kernel ABI pairings without downloading
@@ -320,15 +319,6 @@ registerDownloadTask(
     project = project
 )
 
-// Compat kp version less than 0.10.7
-// TODO: Remove in future
-registerDownloadTask(
-    taskName = "downloadCompatKpatch",
-    srcUrl = "$kernelPatchReleaseBaseUrl/$compatKpatchVersion/kpatch-android$userspaceToolAssetSuffix",
-    destPath = "${project.projectDir}/libs/$apatchAbi/libkpatch.so",
-    project = project
-)
-
 // Jailbreak mode: download KernelPatch ko for every supported kernel KMI and
 // package them into the APK assets so the app can load the matching one.
 val jailbreakKmis = listOf(
@@ -373,10 +363,9 @@ if (!skipKernelPatchDownloads) {
     tasks.getByName("preBuild").dependsOn(
         "downloadKpimg",
         "downloadKptools",
-        "downloadCompatKpatch",
     )
     tasks.register("verifySelectedKernelPatchPayloads") {
-        dependsOn("downloadKpimg", "downloadKptools", "downloadCompatKpatch")
+        dependsOn("downloadKpimg", "downloadKptools")
         doLast {
             val kpimgFile = File("${project.projectDir}/src/main/assets/kpimg")
             require(kpimgFile.isFile && kpimgFile.length() >= 64L) {
@@ -416,8 +405,7 @@ if (!skipKernelPatchDownloads) {
             val nativeDir = File("${project.projectDir}/libs/$apatchAbi")
             // bootctl is only required for inactive-slot installation. Normal
             // patching must remain buildable on devices without a boot-control HAL.
-            listOf("libkptools.so", "libkpatch.so", "libbusybox.so")
-                .forEach { requireElf(File(nativeDir, it), apatchAbi) }
+            requireElf(File(nativeDir, "libkptools.so"), apatchAbi)
             File(nativeDir, "libbootctl.so").takeIf { it.isFile }
                 ?.let { requireElf(it, apatchAbi) }
         }
