@@ -47,6 +47,10 @@ fi
 echo "- kernel has been patched"
 RESTORE_IMAGE="new-boot.img"
 if [ -f "ori.img" ]; then
+  if [ ! -s "ori.img" ]; then
+    >&2 echo "- Original ori.img backup is empty; refusing to restore."
+    exit 1
+  fi
   # boot_patch.sh saves the pristine input image here before the first patch.
   # Never treat new-boot.img (the patched repack output) as the original backup.
   echo "- Found original ori.img backup; restoring it"
@@ -64,6 +68,13 @@ else
     exit "$unpatch_rc"
   fi
 
+  if [ ! -s kernel ]; then
+    >&2 echo "- Unpatch completed without producing a non-empty kernel."
+    exit 1
+  fi
+
+  # Never allow a stale output from an earlier run to be restored.
+  rm -f new-boot.img
   echo "- Repacking boot image"
   ./kptools repack "$BOOTIMAGE"
   repack_rc=$?
@@ -73,7 +84,7 @@ else
   fi
 fi
 
-if [ ! -f "$RESTORE_IMAGE" ]; then
+if [ ! -s "$RESTORE_IMAGE" ]; then
   >&2 echo "- Restore image was not created: $RESTORE_IMAGE"
   exit 1
 fi
