@@ -72,6 +72,33 @@ jobs:
           path: KernelPatch
           fetch-depth: 1
 
+      - name: Build ARM64 KernelPatch payload for ARM32 userspace target
+        shell: bash
+        run: |
+          set -euo pipefail
+          TOOLCHAIN=arm-gnu-toolchain-12.2.rel1-x86_64-aarch64-none-elf
+          curl --fail --location --retry 3 "https://armkeil.blob.core.windows.net/developer/Files/downloads/gnu/12.2.rel1/binrel/\${TOOLCHAIN}.tar.xz" -o /tmp/aarch64-toolchain.tar.xz
+          tar -Jxf /tmp/aarch64-toolchain.tar.xz -C "$RUNNER_TEMP"
+          export TARGET_COMPILE="$RUNNER_TEMP/$TOOLCHAIN/bin/aarch64-none-elf-"
+          pushd KernelPatch/kernel
+          export ANDROID=1
+          make hdr kpimg
+          test -s kpimg
+          mkdir -p "$GITHUB_WORKSPACE/app/src/main/assets"
+          install -m 0644 kpimg "$GITHUB_WORKSPACE/app/src/main/assets/kpimg"
+          popd
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("app/src/main/assets/kpimg")
+          b = p.read_bytes()
+          if len(b) < 64 or b[:6] != b"KP1158":
+              raise SystemExit("Invalid KernelPatch payload header")
+          flags = b[16] & 0x0c
+          if flags != 0:
+              raise SystemExit(f"Expected ARM64 kpimg flags 0x00, got 0x{flags:02x}")
+          print(f"Validated ARM64 kpimg: {len(b)} bytes, flags=0x{flags:02x}")
+          PY
+
       - name: Build ARM32 kptools from maintained KernelPatch source
         shell: bash
         run: |
