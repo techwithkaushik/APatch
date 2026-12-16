@@ -75,7 +75,9 @@ class PatchEngine(
 
         val libs = availableExecutables.map { File(nativeLibDir, it) }
 
-        migrateOriImage()
+        // No original backup exists during first-time environment setup.
+        // Backup migration belongs after a successful patch or before unpatching;
+        // touching /data/adb/ap here can fail on devices without that directory.
         patchDir.deleteRecursively()
         patchDir.mkdirs()
 
@@ -428,59 +430,67 @@ class PatchEngine(
     private fun migrateOriImage() {
         try {
             val dstDir = SuFile("$dataDir/adb/ap/")
-            if (!dstDir.exists() && !dstDir.mkdirs() && !dstDir.isDirectory) {
-                throw IOException("Cannot create persistent APatch backup directory: ${dstDir.path}")
-            }
-
-            val sources = mutableListOf(patchDir.getChildFile("ori.img"))
-            // Legacy locations: older versions left backups in per-user dirs.
-            SuFile("$dataDir/user").listFiles()?.forEach { userDir ->
-                sources.add(SuFile(userDir, "me.bmax.apatch/patch/ori.img"))
-            }
-
             val dst = SuFile(dstDir, "ori.img")
-            // Never replace an already preserved original with a legacy copy.
+
+            // An existing persistent backup always wins. Do not touch its contents.
             if (dst.isFile && dst.length() > 0L) {
                 Log.i(TAG, "preserving existing original boot backup at ${dst.path}")
                 return
             }
 
-            for (src in sources) {
-                if (!src.isFile || src.length() <= 0L) continue
-                val sourceLength = src.length()
-                val tmp = SuFile(dstDir, "ori.img.migrate.tmp")
-                if (tmp.exists() && !tmp.delete()) {
-                    throw IOException("Cannot remove stale backup migration file: ${tmp.path}")
-                }
-                try {
-                    src.newInputStream().use { input ->
-                        tmp.newOutputStream(false).use { output -> input.copyTo(output) }
-                    }
-                    if (!tmp.isFile || tmp.length() != sourceLength) {
-                        throw IOException("Original boot backup migration was incomplete: ${src.path}")
-                    }
-                    if (dst.exists() && !dst.delete()) {
-                        throw IOException("Cannot replace empty original boot backup: ${dst.path}")
-                    }
-                    if (!tmp.renameTo(dst)) {
-                        throw IOException("Cannot commit migrated original boot backup: ${dst.path}")
-                    }
-                    if (!dst.isFile || dst.length() != sourceLength) {
-                        throw IOException("Committed original boot backup failed verification: ${dst.path}")
-                    }
-                    if (!src.delete()) {
-                        Log.w(TAG, "persistent backup is safe, but legacy source could not be removed: ${src.path}")
-                    }
-                    Log.i(TAG, "migrated ori.img from ${src.path} to ${dst.path}")
-                    return
-                } catch (e: Exception) {
-                    runCatching { tmp.delete() }
-                    throw e
+            // During initial setup there is normally no backup yet. Treat that as
+            // the expected state and avoid creating /data/adb/ap unnecessarily.
+            val sources = mutableListOf(patchDir.getChildFile("ori.img"))
+            val legacyUsers = SuFile("$dataDir/user")
+            if (legacyUsers.isDirectory) {
+                legacyUsers.listFiles()?.forEach { userDir ->
+                    sources.add(SuFile(userDir, "me.bmax.apatch/patch/ori.img"))
                 }
             }
+
+            val source = sources.firstOrNull { it.isFile && it.length() > 0L } ?: run {
+                Log.i(TAG, "no original boot backup exists yet; migration skipped")
+                return
+            }
+            val sourceLength = source.length()
+
+            // Create the persistent directory only when there is an actual backup
+            // to preserve (after patching or during unpatch recovery).
+            if (!dstDir.exists() && !dstDir.mkdirs() && !dstDir.isDirectory) {
+                throw IOException("Cannot create persistent APatch backup directory: ${dstDir.path}")
+            }
+
+            val tmp = SuFile(dstDir, "ori.img.migrate.tmp")
+            if (tmp.exists() && !tmp.delete()) {
+                throw IOException("Cannot remove stale backup migration file: ${tmp.path}")
+            }
+            try {
+                source.newInputStream().use { input ->
+                    tmp.newOutputStream(false).use { output -> input.copyTo(output) }
+                }
+                if (!tmp.isFile || tmp.length() != sourceLength) {
+                    throw IOException("Original boot backup migration was incomplete: ${source.path}")
+                }
+                if (dst.exists() && !dst.delete()) {
+                    throw IOException("Cannot replace empty original boot backup: ${dst.path}")
+                }
+                if (!tmp.renameTo(dst)) {
+                    throw IOException("Cannot commit migrated original boot backup: ${dst.path}")
+                }
+                if (!dst.isFile || dst.length() != sourceLength) {
+                    throw IOException("Committed original boot backup failed verification: ${dst.path}")
+                }
+                if (!source.delete()) {
+                    Log.w(TAG, "persistent backup is safe, but source could not be removed: ${source.path}")
+                }
+                Log.i(TAG, "migrated ori.img from ${source.path} to ${dst.path}")
+            } catch (e: Exception) {
+                runCatching { tmp.delete() }
+                throw e
+            }
         } catch (e: Exception) {
-            Log.e(TAG, "migrate ori.img failed", e)
-            throw IOException("Cannot safely preserve the original boot image backup", e)
+            Log.e(TAG, "migrateOriImage failed", e)
+            throw IOException("Cannot safely preserve the original boot image backup: ${e.message}", e)
         }
     }
 
