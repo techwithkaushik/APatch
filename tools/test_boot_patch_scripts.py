@@ -172,7 +172,7 @@ esac
 
     def test_manager_stages_persistent_original_backup_for_unpatcher(self):
         engine = (ROOT / "app/src/main/java/me/bmax/apatch/ui/page/patch/utils/PatchEngine.kt").read_text()
-        self.assertIn('"cp /data/adb/ap/ori.img ori.img"', engine)
+        self.assertIn('"test -s /data/adb/ap/ori.img && cp /data/adb/ap/ori.img ori.img && test -s ori.img || exit 1"', engine)
         self.assertNotIn('"cp /data/adb/ap/ori.img new-boot.img"', engine)
 
 
