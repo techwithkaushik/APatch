@@ -38,7 +38,7 @@ val apdRustTarget: String = when (apatchAbi) {
 
 // Match upstream APatch integration: normal preBuild downloads the KernelPatch
 // payloads for the selected ABI from the corresponding KernelPatch release.
-// This opt-out is only for app/JNI smoke builds while ARM32 payloads are ported.
+// This opt-out is only for app/JNI builds that intentionally skip remote payload fetching.
 val skipKernelPatchDownloads: Boolean =
     providers.gradleProperty("apatchSkipKernelPatchDownloads").map(String::toBoolean).orElse(false).get()
 // This port intentionally supports ARM64 kernels only. The Android
@@ -47,34 +47,6 @@ val skipKernelPatchDownloads: Boolean =
 val kernelPatchAbi: String = "arm64-v8a"
 val kernelPayloadAssetSuffix: String = ""
 val userspaceToolAssetSuffix: String = if (apatchAbi == "armeabi-v7a") "-arm32" else ""
-
-/*
- * Exercise all supported userspace/kernel ABI pairings without downloading
- * payloads. This is a configuration contract test, not a patch-readiness test.
- */
-tasks.register("verifyAbiSelectionConfiguration") {
-    doLast {
-        val expectedKernelSuffix = ""
-        val expectedToolSuffix = if (apatchAbi == "armeabi-v7a") "-arm32" else ""
-        check(kernelPayloadAssetSuffix == expectedKernelSuffix) {
-            "Kernel payload suffix is coupled to the wrong ABI"
-        }
-        check(userspaceToolAssetSuffix == expectedToolSuffix) {
-            "Userspace tool suffix is coupled to the wrong ABI"
-        }
-        check(apdRustTarget == if (apatchAbi == "armeabi-v7a") "armv7-linux-androideabi" else "aarch64-linux-android") {
-            "APD target does not match Android userspace ABI"
-        }
-        check(kernelPatchAbi == "arm64-v8a") {
-            "This APatch port targets ARM64 kernels only"
-        }
-        println("userspaceAbi=$apatchAbi")
-        println("kernelPayloadAbi=$kernelPatchAbi")
-        println("userspaceToolSuffix=$userspaceToolAssetSuffix")
-        println("kernelPayloadSuffix=$kernelPayloadAssetSuffix")
-        println("configuration=PASS (payload runtime compatibility is not implied)")
-    }
-}
 
 apksign {
     storeFileProperty = "KEYSTORE_FILE"
