@@ -1,40 +1,51 @@
-# APatch ARM32 userspace APK test tool
+# APatch ARM32 userspace / ARM64 kernel validation
 
-Run this against an APK built from the `arm32-port` branch. The Android
-userspace ABI and KernelPatch payload ABI are independent.
+This port targets Android devices with a 32-bit ARM userspace and an ARM64
+Linux kernel. The APK ABI and KernelPatch payload ABI are intentionally
+independent.
 
-For an ARM32 Android userspace that patches an ARM64 kernel (the cattail
-configuration):
+## Build target
+
+The GitHub Actions workflow `.github/workflows/arm32-build.yml` builds:
+
+- APatch APK, JNI and APD for `armeabi-v7a`
+- KernelPatch `kptools` for Android ARM32
+- BusyBox 1.36.1 for Android ARM32, with ash and standalone applets
+- Legacy `kpatch` client for Android ARM32
+- KernelPatch `kpimg` for the ARM64 kernel
+
+The workflow packages the ARM64 `kpimg` into the ARM32 APK and verifies its
+`KP1158` header and architecture flags. It also checks that the packaged
+userspace executables are ELF32, little-endian ARM PIE files using
+`/system/bin/linker`.
+
+## Read-only APK validation
+
+For the cattail-style configuration:
 
 ```sh
 python3 tools/apatch_arm32_apk_check.py --kernel-abi arm64-v8a app/build/outputs/apk/debug/app-debug.apk
 ```
 
-For an ARM32 Android userspace and an ARM32 kernel:
+The checker requires ARM32 `kptools`, BusyBox and legacy `kpatch`. It checks
+their ELF class, machine, PIE type and Android interpreter. It rejects ARM64
+userspace libraries in the ARM32 APK. The `bootctl` binary is optional; when
+absent, inactive-slot installation is hidden and normal patching remains
+available.
 
-```sh
-python3 tools/apatch_arm32_apk_check.py --kernel-abi armeabi-v7a app/build/outputs/apk/debug/app-debug.apk
-```
+The checker validates APK structure only. On-device `PatchEngine.prepareEnv()`
+also runs BusyBox ash and asks ARM32 `kptools` to read the bundled ARM64
+`kpimg` before enabling patch operations. This detects executable ABI,
+linker and payload parsing failures before patching.
 
-The checker opens the APK as a ZIP and validates:
+## Scope and safety
 
-- `lib/armeabi-v7a/libkptools.so`
-- `lib/armeabi-v7a/libkpatch.so`
-- `lib/armeabi-v7a/libbusybox.so`
-- `lib/armeabi-v7a/libbootctl.so`
-- `assets/kpimg` with `KP1158` magic and the selected kernel-architecture flags
+This port does **not** build an ARM32 kernel hook payload. The required
+configuration is ARM32 Android userspace tools patching an ARM64 kernel with
+an ARM64 `kpimg`.
 
-The APK ABI determines the ELF class/machine for native tools. The
-`--kernel-abi` option independently determines the expected kpimg architecture
-(`0x00` ARM64, `0x08` ARM32).
-
-The GitHub Actions configuration matrix checks all four userspace/kernel ABI
-pairings at Gradle configuration level. The current ARM32 APK job remains an
-experimental app/JNI smoke build and deliberately skips real KernelPatch
-payload downloads until all required ARM32 native tools and the ARM32 kernel
-payload are available.
-
-A structurally valid APK is not proof of a working boot-image patcher or
-successful root activation. Do not flash an APK-generated image until the
-complete payload, runtime selection, patching and recovery paths have been
-implemented and separately validated.
+A passing APK structure check or successful tool probe is not proof that a
+device boot image was patched correctly, that the patched image boots, or
+that root activation and hiding work. Those require separate runtime tests
+with a recoverable test image and verified backups. Do not flash an image
+solely because APK validation passed.
