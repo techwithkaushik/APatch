@@ -435,14 +435,35 @@ class PatchEngine(
                 sources.add(SuFile(userDir, "me.bmax.apatch/patch/ori.img"))
             }
 
+            val dst = SuFile(dstDir, "ori.img")
+            // Never replace an already preserved original with a legacy copy.
+            if (dst.isFile && dst.length() > 0L) {
+                Log.i(TAG, "preserving existing original boot backup at ${dst.path}")
+                return@runCatching
+            }
+
             for (src in sources) {
-                if (!src.exists()) continue
-                val dst = SuFile(dstDir, "ori.img")
+                if (!src.isFile || src.length() <= 0L) continue
+                val tmp = SuFile(dstDir, "ori.img.migrate.tmp")
+                runCatching { tmp.delete() }
                 src.newInputStream().use { input ->
-                    dst.newOutputStream(false).use { output -> input.copyTo(output) }
+                    tmp.newOutputStream(false).use { output -> input.copyTo(output) }
+                }
+                if (!tmp.isFile || tmp.length() != src.length()) {
+                    runCatching { tmp.delete() }
+                    throw IOException("Original boot backup migration was incomplete: ${src.path}")
+                }
+                if (dst.exists() && !dst.delete()) {
+                    runCatching { tmp.delete() }
+                    throw IOException("Cannot replace empty original boot backup: ${dst.path}")
+                }
+                if (!tmp.renameTo(dst)) {
+                    runCatching { tmp.delete() }
+                    throw IOException("Cannot commit migrated original boot backup: ${dst.path}")
                 }
                 src.delete()
                 Log.i(TAG, "migrated ori.img from ${src.path} to ${dst.path}")
+                break
             }
         }.onFailure {
             Log.e(TAG, "migrate ori.img failed", it)
@@ -461,8 +482,14 @@ class PatchEngine(
             onLog(line)
         }
         val result = shell.newJob().add(
-            "export ASH_STANDALONE=1", "cd $patchDir",
-            "test -s /data/adb/ap/ori.img && cp /data/adb/ap/ori.img ori.img && test -s ori.img || exit 1",
+            // Stop immediately on any failed staging or unpatch command. Cleanup is
+            // deliberately unreachable unless boot_unpatch.sh exits successfully.
+            "set -e",
+            "export ASH_STANDALONE=1",
+            "cd $patchDir",
+            "test -s /data/adb/ap/ori.img",
+            "cp /data/adb/ap/ori.img ori.img",
+            "test -s ori.img",
             "./busybox sh ./boot_unpatch.sh $bootDev",
             "rm -f ${APApplication.APD_PATH}",
             "rm -rf ${APApplication.APATCH_FOLDER}"
