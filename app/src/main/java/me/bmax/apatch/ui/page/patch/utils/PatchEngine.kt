@@ -120,7 +120,7 @@ class PatchEngine(
         }
 
         val kpimgProbe = shellForResult(shell, "cd $patchDir", "./kptools -l -k kpimg")
-        if (!kpimgProbe.isSuccess || kpimgProbe.out.none { it.trim() == "[kpimg]" || it.trim() == "[kpimg]" }) {
+        if (!kpimgProbe.isSuccess || kpimgProbe.out.isEmpty()) {
             val detail = kpimgProbe.err.joinToString("\n").ifBlank {
                 kpimgProbe.out.joinToString("\n").ifBlank { "kptools could not parse kpimg" }
             }
