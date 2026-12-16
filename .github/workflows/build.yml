@@ -144,6 +144,19 @@ jobs:
           path: |
             ${{ steps.sign_debug_app.outputs.signedReleaseFile }}
 
+      - name: Preserve ARM64 APKs for release and channel upload
+        id: preserve_arm64
+        if: ${{ steps.sign_app.outputs.signedReleaseFile != '' && steps.sign_debug_app.outputs.signedReleaseFile != '' }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/apatch-arm64"
+          RELEASE_APK="${{ steps.sign_app.outputs.signedReleaseFile }}"
+          DEBUG_APK="${{ steps.sign_debug_app.outputs.signedReleaseFile }}"
+          cp "$RELEASE_APK" "$RUNNER_TEMP/apatch-arm64/"
+          cp "$DEBUG_APK" "$RUNNER_TEMP/apatch-arm64/"
+          echo "releaseFile=$RUNNER_TEMP/apatch-arm64/$(basename "$RELEASE_APK")" >> "$GITHUB_OUTPUT"
+          echo "debugFile=$RUNNER_TEMP/apatch-arm64/$(basename "$DEBUG_APK")" >> "$GITHUB_OUTPUT"
+
       # Build the ARM32 Android manager with its own 32-bit JNI/APD and
       # KernelPatch userspace tools. The packaged kpimg remains ARM64, so this
       # APK manages and patches ARM64 boot images on 32-bit Android userspace.
@@ -203,8 +216,8 @@ jobs:
         run: |
           if [ -n "${BOT_TOKEN}" ]; then
             CHANNELS=(-1002058433411 -1001910818234 -1002312454396)
-            RELEASE_APK="${{ steps.sign_app.outputs.signedReleaseFile }}"
-            DEBUG_APK="${{ steps.sign_debug_app.outputs.signedReleaseFile }}"
+            RELEASE_APK="${{ steps.preserve_arm64.outputs.releaseFile }}"
+            DEBUG_APK="${{ steps.preserve_arm64.outputs.debugFile }}"
           
             for CHANNEL in "${CHANNELS[@]}"; do
               URL=$(python3 .github/scripts/telegram_url.py $CHANNEL)
@@ -224,7 +237,7 @@ jobs:
           token: ${{ github.token }}
           tag: ${{ steps.parse_version.outputs.VERSION }}
           artifacts: |
-            ${{ steps.sign_app.outputs.signedReleaseFile }}
+            ${{ steps.preserve_arm64.outputs.releaseFile }}
             ${{ steps.sign_arm32_app.outputs.signedReleaseFile }}
           generateReleaseNotes: true
           makeLatest: true
