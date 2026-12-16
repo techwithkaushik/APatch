@@ -77,12 +77,14 @@ esac
         path.write_text(content)
         path.chmod(0o755)
 
-    def run_patch(self, *args):
+    def _run_script(self, script, *args, extra_env=None):
         env = os.environ.copy()
         env["PATH"] = f"{self.bin}:{env.get('PATH', '')}"
         env["KPTOOLS_LOG"] = str(self.log)
+        if extra_env:
+            env.update(extra_env)
         return subprocess.run(
-            ["/bin/sh", "./boot_patch.sh", *args],
+            ["/bin/sh", f"./{script}", *args],
             cwd=self.work,
             env=env,
             text=True,
@@ -90,6 +92,12 @@ esac
             stderr=subprocess.STDOUT,
             timeout=15,
         )
+
+    def run_patch(self, *args):
+        return self._run_script("boot_patch.sh", *args)
+
+    def run_unpatch(self, *args, extra_env=None):
+        return self._run_script("boot_unpatch.sh", *args, extra_env=extra_env)
 
     def test_patch_only_does_not_forward_install_boolean_to_kptools(self):
         result = self.run_patch("su", "boot.img", "false")
