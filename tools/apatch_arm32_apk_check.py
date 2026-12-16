@@ -10,24 +10,42 @@ REQUIRED_LIBS = (
     "libkptools.so",
     "libkpatch.so",
     "libbusybox.so",
-    "libbootctl.so",
 )
+OPTIONAL_LIBS = ("libbootctl.so",)
 ABI = "armeabi-v7a"
 
 
 def check_arm_elf(data: bytes, name: str) -> None:
-    if len(data) < 20 or data[:4] != b"\x7fELF":
-        raise ValueError(f"{name}: missing/truncated ELF header")
+    if len(data) < 52 or data[:4] != b"\x7fELF":
+        raise ValueError(f"{name}: missing/truncated ELF32 header")
     if data[4] != 1:
         raise ValueError(f"{name}: expected ELFCLASS32")
     if data[5] != 1:
         raise ValueError(f"{name}: expected little-endian ELF")
-    machine = struct.unpack_from("<H", data, 18)[0]
-    if machine != 40:
-        raise ValueError(f"{name}: expected EM_ARM (40), got {machine}")
     if data[6] != 1:
         raise ValueError(f"{name}: unsupported ELF identification version")
+    elf_type, machine = struct.unpack_from("<HH", data, 16)
+    if elf_type != 3:
+        raise ValueError(f"{name}: expected Android PIE executable (ET_DYN), got {elf_type}")
+    if machine != 40:
+        raise ValueError(f"{name}: expected EM_ARM (40), got {machine}")
 
+    phoff = struct.unpack_from("<I", data, 28)[0]
+    phentsize, phnum = struct.unpack_from("<HH", data, 42)
+    if phentsize < 32 or phnum == 0 or phoff + phentsize * phnum > len(data):
+        raise ValueError(f"{name}: invalid or missing ELF program header table")
+    interpreter = None
+    for index in range(phnum):
+        offset = phoff + index * phentsize
+        p_type, p_offset = struct.unpack_from("<II", data, offset)
+        p_filesz = struct.unpack_from("<I", data, offset + 16)[0]
+        if p_type == 3:  # PT_INTERP
+            if p_offset + p_filesz > len(data):
+                raise ValueError(f"{name}: PT_INTERP exceeds file bounds")
+            interpreter = data[p_offset:p_offset + p_filesz].rstrip(b"\0")
+            break
+    if interpreter != b"/system/bin/linker":
+        raise ValueError(f"{name}: expected Android 32-bit linker, got {interpreter!r}")
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
@@ -43,14 +61,19 @@ def main() -> int:
     try:
         with zipfile.ZipFile(args.apk) as apk:
             names = set(apk.namelist())
-            for lib in REQUIRED_LIBS:
+            if any(name.startswith("lib/arm64-v8a/") for name in names):
+                errors.append("APK contains ARM64 userspace libraries in an ARM32 build")
+            for lib in REQUIRED_LIBS + OPTIONAL_LIBS:
                 path = f"lib/{ABI}/{lib}"
                 if path not in names:
+                    if lib in OPTIONAL_LIBS:
+                        print(f"SKIP {path}: optional; inactive-slot mode remains unavailable")
+                        continue
                     errors.append(f"MISSING {path}")
                     continue
                 try:
                     check_arm_elf(apk.read(path), path)
-                    print(f"PASS {path}: ELF32 little-endian EM_ARM")
+                    print(f"PASS {path}: Android ARM32 PIE executable with /system/bin/linker")
                 except (ValueError, zipfile.BadZipFile) as exc:
                     errors.append(str(exc))
 
