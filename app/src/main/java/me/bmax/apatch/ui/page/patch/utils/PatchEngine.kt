@@ -237,7 +237,7 @@ class PatchEngine(
         var cmdBuilder = "boot_extract.sh"
         if (mode == PatchMode.INSTALL_TO_NEXT_SLOT) cmdBuilder += " true"
 
-        val result = shellForResult(shell, "export ASH_STANDALONE=1", "cd $patchDir", "./busybox sh $cmdBuilder")
+        val result = shellForResult(shell, "export ASH_STANDALONE=1", "cd $patchDir", "sh $cmdBuilder")
 
         if (result.isSuccess) {
             val outSlot = result.out.firstOrNull { it.startsWith("SLOT=") }?.removePrefix("SLOT=") ?: ""
@@ -504,7 +504,7 @@ class PatchEngine(
             "test -s /data/adb/ap/ori.img",
             "cp /data/adb/ap/ori.img ori.img",
             "test -s ori.img",
-            "./busybox sh ./boot_unpatch.sh $bootDev",
+            "sh ./boot_unpatch.sh $bootDev",
             "rm -f ${APApplication.APD_PATH}",
             "rm -rf ${APApplication.APATCH_FOLDER}"
         ).to(logs, stderr).exec()
@@ -538,7 +538,7 @@ class PatchEngine(
         val logs = streamShellOutput(onLog)
         logs.add("****************************")
 
-        var patchCommand = mutableListOf("./busybox sh boot_patch.sh \"$0\" \"$@\"")
+        var patchCommand = mutableListOf("sh -c \"$0\" \"$@\"")
         var isKpOld = false
         val superkeyToUse = if (useKey && state.superkey.isNotEmpty()) state.superkey else "su"
 
@@ -552,7 +552,7 @@ class PatchEngine(
                 ))
                 patchCommand.addAll(listOf(superkeyToUse, srcBoot.path, "true"))
             } else {
-                patchCommand = mutableListOf("./busybox", "sh", "boot_patch.sh")
+                patchCommand = mutableListOf("sh", "boot_patch.sh")
                 patchCommand.addAll(listOf(superkeyToUse, srcBoot.path, "true"))
                 isKpOld = true
             }
