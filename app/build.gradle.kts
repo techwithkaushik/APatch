@@ -41,7 +41,15 @@ val apdRustTarget: String = when (apatchAbi) {
 // This opt-out is only for app/JNI smoke builds while ARM32 payloads are ported.
 val skipKernelPatchDownloads: Boolean =
     providers.gradleProperty("apatchSkipKernelPatchDownloads").map(String::toBoolean).orElse(false).get()
-val kernelPatchAssetSuffix: String = if (apatchAbi == "armeabi-v7a") "-arm32" else ""
+// The Android userspace ABI selects executable/JNI tools. The kernel ABI
+// selects kpimg independently: e.g. an ARM32 APK can patch an ARM64 kernel.
+val kernelPatchAbi: String = providers.gradleProperty("kernelPatchAbi")
+    .orElse("arm64-v8a").get()
+require(kernelPatchAbi == "arm64-v8a" || kernelPatchAbi == "armeabi-v7a") {
+    "Unsupported KernelPatch payload ABI: $kernelPatchAbi"
+}
+val kernelPayloadAssetSuffix: String = if (kernelPatchAbi == "armeabi-v7a") "-arm32" else ""
+val userspaceToolAssetSuffix: String = if (apatchAbi == "armeabi-v7a") "-arm32" else ""
 val compatKpatchVersion: String = if (apatchAbi == "armeabi-v7a") kernelPatchVersion else "0.10.7"
 
 apksign {
@@ -275,14 +283,14 @@ fun downloadFileRetry(url: String, destFile: File, maxRetries: Int = 6) {
 
 registerDownloadTask(
     taskName = "downloadKpimg",
-    srcUrl = "$kernelPatchReleaseBaseUrl/$kernelPatchVersion/kpimg-android$kernelPatchAssetSuffix",
+    srcUrl = "$kernelPatchReleaseBaseUrl/$kernelPatchVersion/kpimg-android$kernelPayloadAssetSuffix",
     destPath = "${project.projectDir}/src/main/assets/kpimg",
     project = project
 )
 
 registerDownloadTask(
     taskName = "downloadKptools",
-    srcUrl = "$kernelPatchReleaseBaseUrl/$kernelPatchVersion/kptools-android$kernelPatchAssetSuffix",
+    srcUrl = "$kernelPatchReleaseBaseUrl/$kernelPatchVersion/kptools-android$userspaceToolAssetSuffix",
     destPath = "${project.projectDir}/libs/$apatchAbi/libkptools.so",
     project = project
 )
@@ -291,7 +299,7 @@ registerDownloadTask(
 // TODO: Remove in future
 registerDownloadTask(
     taskName = "downloadCompatKpatch",
-    srcUrl = "$kernelPatchReleaseBaseUrl/$compatKpatchVersion/kpatch-android$kernelPatchAssetSuffix",
+    srcUrl = "$kernelPatchReleaseBaseUrl/$compatKpatchVersion/kpatch-android$userspaceToolAssetSuffix",
     destPath = "${project.projectDir}/libs/$apatchAbi/libkpatch.so",
     project = project
 )
@@ -342,52 +350,50 @@ if (!skipKernelPatchDownloads) {
         "downloadKptools",
         "downloadCompatKpatch",
     )
-    if (apatchAbi == "armeabi-v7a") {
-        // Do not package ARM64 payloads or an ARM32 smoke artifact as if it
-        // were a working root patcher. The kpimg preset and both native
-        // executables must positively identify as ARMv7 before APK assembly.
-        tasks.register("verifyArm32KernelPatchPayloads") {
-            dependsOn("downloadKpimg", "downloadKptools", "downloadCompatKpatch")
-            doLast {
-                val kpimgFile = File("${project.projectDir}/src/main/assets/kpimg")
-                require(kpimgFile.isFile && kpimgFile.length() >= 64L) {
-                    "Missing or truncated ARM32 kpimg payload: ${kpimgFile.absolutePath}"
-                }
-                val kpimg = kpimgFile.readBytes()
-                require(String(kpimg, 0, 6, Charsets.US_ASCII) == "KP1158") {
-                    "KernelPatch preset magic is missing from kpimg"
-                }
-                val archFlags = kpimg[16].toInt() and 0x0c
-                require(archFlags == 0x08) {
-                    "kpimg must carry CONFIG_FLAG_ARM32 only (found arch flags 0x${archFlags.toString(16)})"
-                }
-
-                fun requireArm32Elf(file: File) {
-                    require(file.isFile && file.length() >= 20L) {
-                        "Missing or truncated ARM32 native payload: ${file.absolutePath}"
-                    }
-                    val elf = file.readBytes()
-                    val valid = elf[0] == 0x7f.toByte() &&
-                        elf[1] == 'E'.code.toByte() &&
-                        elf[2] == 'L'.code.toByte() &&
-                        elf[3] == 'F'.code.toByte() &&
-                        elf[4] == 1.toByte() && // ELFCLASS32
-                        elf[5] == 1.toByte() && // little-endian
-                        (elf[18].toInt() and 0xff) == 40 && // EM_ARM
-                        elf[19] == 0.toByte()
-                    require(valid) {
-                        "Expected a little-endian ELF32 ARM executable: ${file.absolutePath}"
-                    }
-                }
-
-                requireArm32Elf(File("${project.projectDir}/libs/armeabi-v7a/libkptools.so"))
-                requireArm32Elf(File("${project.projectDir}/libs/armeabi-v7a/libkpatch.so"))
-                requireArm32Elf(File("${project.projectDir}/libs/armeabi-v7a/libbusybox.so"))
-                requireArm32Elf(File("${project.projectDir}/libs/armeabi-v7a/libbootctl.so"))
+    tasks.register("verifySelectedKernelPatchPayloads") {
+        dependsOn("downloadKpimg", "downloadKptools", "downloadCompatKpatch")
+        doLast {
+            val kpimgFile = File("${project.projectDir}/src/main/assets/kpimg")
+            require(kpimgFile.isFile && kpimgFile.length() >= 64L) {
+                "Missing or truncated KernelPatch payload: ${kpimgFile.absolutePath}"
             }
+            val kpimg = kpimgFile.readBytes()
+            require(String(kpimg, 0, 6, Charsets.US_ASCII) == "KP1158") {
+                "KernelPatch preset magic is missing from kpimg"
+            }
+            // CONFIG_FLAG_ARM32 is bit 3; ARM64 is represented by neither
+            // CONFIG_FLAG_ARM32 nor CONFIG_FLAG_X86_64 (bit 2).
+            val archFlags = kpimg[16].toInt() and 0x0c
+            val expectedFlags = if (kernelPatchAbi == "armeabi-v7a") 0x08 else 0x00
+            require(archFlags == expectedFlags) {
+                "kpimg architecture mismatch: expected $kernelPatchAbi (flags 0x${expectedFlags.toString(16)}), found 0x${archFlags.toString(16)}"
+            }
+
+            fun requireElf(file: File, abi: String) {
+                require(file.isFile && file.length() >= 20L) {
+                    "Missing or truncated $abi native payload: ${file.absolutePath}"
+                }
+                val elf = file.readBytes()
+                val isArm32 = abi == "armeabi-v7a"
+                val valid = elf[0] == 0x7f.toByte() &&
+                    elf[1] == 'E'.code.toByte() &&
+                    elf[2] == 'L'.code.toByte() &&
+                    elf[3] == 'F'.code.toByte() &&
+                    elf[4] == (if (isArm32) 1 else 2).toByte() &&
+                    elf[5] == 1.toByte() &&
+                    (elf[18].toInt() and 0xff) == (if (isArm32) 40 else 183) &&
+                    elf[19] == 0.toByte()
+                require(valid) {
+                    "Expected a little-endian ${if (isArm32) "ELF32 ARM" else "ELF64 AArch64"} payload: ${file.absolutePath}"
+                }
+            }
+
+            val nativeDir = File("${project.projectDir}/libs/$apatchAbi")
+            listOf("libkptools.so", "libkpatch.so", "libbusybox.so", "libbootctl.so")
+                .forEach { requireElf(File(nativeDir, it), apatchAbi) }
         }
-        tasks.getByName("preBuild").dependsOn("verifyArm32KernelPatchPayloads")
     }
+    tasks.getByName("preBuild").dependsOn("verifySelectedKernelPatchPayloads")
     // KernelPatch currently publishes Jailbreak KOs for ARM64 only.
     if (apatchAbi == "arm64-v8a") {
         tasks.getByName("preBuild").dependsOn("downloadJailbreakKo")
