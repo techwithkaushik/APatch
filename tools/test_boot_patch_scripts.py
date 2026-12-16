@@ -40,12 +40,24 @@ case "$1" in
   -i)
     case "$*" in
       *" -f") echo 'CONFIG_KALLSYMS=y CONFIG_KALLSYMS_ALL=y' ;;
-      *" -l") echo 'patched=false' ;;
+      *" -l")
+        if [ "${KPTOOLS_PATCHED:-false}" = true ]; then
+          echo 'patched=true'
+        else
+          echo 'patched=false'
+        fi
+        ;;
       *) exit 2 ;;
     esac
     ;;
   -p)
     printf 'patched-arm64-kernel\\n' > kernel
+    ;;
+  -u)
+    if [ "${KPTOOLS_UNPATCH_FAIL:-0}" != 0 ]; then
+      exit "$KPTOOLS_UNPATCH_FAIL"
+    fi
+    printf 'unpatched-arm64-kernel\\n' > "$5"
     ;;
   *) echo "unexpected kptools invocation: $*" >&2; exit 90 ;;
 esac
@@ -93,6 +105,48 @@ esac
         result = self.run_patch("su", "boot.img", "true")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("target is not a block or character device", result.stdout)
+
+    def test_unpatch_restores_pristine_backup_not_patched_output(self):
+        (self.work / "ori.img").write_bytes(b"pristine-original")
+        (self.work / "boot.img").write_bytes(b"currently-patched-image")
+        (self.work / "kernel").write_bytes(b"patched-kernel")
+        (self.work / "new-boot.img").write_bytes(b"stale-patched-repack")
+        shutil.copy2(ASSETS / "boot_unpatch.sh", self.work / "boot_unpatch.sh")
+
+        result = self.run_unpatch("boot.img", extra_env={"KPTOOLS_PATCHED": "true"})
+
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual((self.work / "boot.img").read_bytes(), b"pristine-original")
+        self.assertIn("restoring it", result.stdout)
+        calls = self.log.read_text().splitlines()
+        self.assertFalse(any(line.startswith("-u ") for line in calls))
+
+    def test_unpatch_without_backup_uses_kptools_unpatch_and_repack(self):
+        (self.work / "kernel").write_bytes(b"patched-kernel")
+        shutil.copy2(ASSETS / "boot_unpatch.sh", self.work / "boot_unpatch.sh")
+
+        result = self.run_unpatch("boot.img", extra_env={"KPTOOLS_PATCHED": "true"})
+
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual((self.work / "boot.img").read_bytes(), b"repacked\\n")
+        calls = self.log.read_text().splitlines()
+        self.assertTrue(any(line.startswith("-u --image kernel.ori --out kernel") for line in calls))
+        self.assertTrue(any(line.startswith("repack boot.img") for line in calls))
+
+    def test_unpatch_failure_does_not_restore_or_overwrite_target(self):
+        original_target = b"still-patched-target"
+        (self.work / "boot.img").write_bytes(original_target)
+        (self.work / "kernel").write_bytes(b"patched-kernel")
+        shutil.copy2(ASSETS / "boot_unpatch.sh", self.work / "boot_unpatch.sh")
+
+        result = self.run_unpatch(
+            "boot.img",
+            extra_env={"KPTOOLS_PATCHED": "true", "KPTOOLS_UNPATCH_FAIL": "7"},
+        )
+
+        self.assertEqual(result.returncode, 7, result.stdout)
+        self.assertEqual((self.work / "boot.img").read_bytes(), original_target)
+        self.assertFalse((self.work / "new-boot.img").exists())
 
 
 if __name__ == "__main__":
