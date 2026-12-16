@@ -89,6 +89,21 @@ jobs:
           "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" -h app/libs/armeabi-v7a/libkptools.so | grep -E 'Class:|Machine:'
           "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" -h app/libs/armeabi-v7a/libkptools.so | grep -q 'ELF32'
 
+      - name: Build legacy ARM32 kpatch compatibility executable
+        shell: bash
+        run: |
+          set -euo pipefail
+          NDK="$ANDROID_HOME/ndk/29.0.14206865"
+          cmake -S KernelPatch/user_deprecated -B KernelPatch/user_deprecated-build-arm32 \
+            -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=armeabi-v7a \
+            -DANDROID_PLATFORM=26 \
+            -DKP_BUILD_ANDROID_USERSPACE=ON \
+            -DCMAKE_BUILD_TYPE=Release
+          cmake --build KernelPatch/user_deprecated-build-arm32 --target kpatch --parallel 2
+          install -m 0755 KernelPatch/user_deprecated-build-arm32/kpatch app/libs/armeabi-v7a/libkpatch.so
+          "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" -h app/libs/armeabi-v7a/libkpatch.so | grep -q 'ELF32'
+
       - name: Verify userspace/kernel ABI selection matrix
         run: |
           set -euo pipefail
