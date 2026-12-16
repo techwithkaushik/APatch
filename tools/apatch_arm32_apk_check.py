@@ -32,6 +32,12 @@ def check_arm_elf(data: bytes, name: str) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("apk", help="APatch APK to inspect; read-only")
+    parser.add_argument(
+        "--kernel-abi",
+        choices=("arm64-v8a", "armeabi-v7a"),
+        default="arm64-v8a",
+        help="KernelPatch payload architecture (independent of the APK ABI; default: arm64-v8a)",
+    )
     args = parser.parse_args()
     errors = []
     try:
@@ -59,13 +65,16 @@ def main() -> int:
                     errors.append("assets/kpimg: KP1158 magic mismatch")
                 else:
                     arch_flags = kpimg[16] & 0x0C
-                    if arch_flags != 0x08:
+                    expected_flags = 0x08 if args.kernel_abi == "armeabi-v7a" else 0x00
+                    if arch_flags != expected_flags:
                         errors.append(
-                            "assets/kpimg: expected ARM32-only arch flags "
-                            f"0x08, found 0x{arch_flags:02x}"
+                            f"assets/kpimg: expected {args.kernel_abi} architecture flags "
+                            f"0x{expected_flags:02x}, found 0x{arch_flags:02x}"
                         )
                     else:
-                        print("PASS assets/kpimg: KP1158 ARM32 architecture flag")
+                        print(
+                            f"PASS assets/kpimg: KP1158 {args.kernel_abi} architecture flag"
+                        )
     except (OSError, zipfile.BadZipFile) as exc:
         print(f"ERROR cannot read APK: {exc}", file=sys.stderr)
         return 2
