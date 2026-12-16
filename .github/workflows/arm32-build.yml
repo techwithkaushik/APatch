@@ -89,6 +89,280 @@ jobs:
           "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" -h app/libs/armeabi-v7a/libkptools.so | grep -E 'Class:|Machine:'
           "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" -h app/libs/armeabi-v7a/libkptools.so | grep -q 'ELF32'
 
+      - name: Build ARM32 BusyBox from verified upstream release
+        shell: bash
+        run: |
+          set -euo pipefail
+          NDK="$ANDROID_HOME/ndk/29.0.14206865"
+          BUSYBOX_VERSION=1.36.1
+          curl --fail --location --retry 3 "https://busybox.net/downloads/busybox-$BUSYBOX_VERSION.tar.bz2" -o /tmp/busybox.tar.bz2
+          echo "b8cc24c9574d809e7279c3be349795c5d5ceb6fdf19ca709f80cde50e47de314  /tmp/busybox.tar.bz2" | sha256sum --check
+          mkdir -p /tmp/busybox-src
+          tar -xjf /tmp/busybox.tar.bz2 --strip-components=1 -C /tmp/busybox-src
+          cd /tmp/busybox-src
+          export CC="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/armv7a-linux-androideabi26-clang"
+          export HOSTCC=cc
+          make defconfig
+          # The boot scripts require a standalone ash shell and standard text/file utilities.
+          grep -q '^CONFIG_ASH=y
+        run: |
+          set -euo pipefail
+          NDK="$ANDROID_HOME/ndk/29.0.14206865"
+          cmake -S KernelPatch/user_deprecated -B KernelPatch/user_deprecated-build-arm32 \
+            -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=armeabi-v7a \
+            -DANDROID_PLATFORM=26 \
+            -DKP_BUILD_ANDROID_USERSPACE=ON \
+            -DCMAKE_BUILD_TYPE=Release
+          cmake --build KernelPatch/user_deprecated-build-arm32 --target kpatch --parallel 2
+          install -m 0755 KernelPatch/user_deprecated-build-arm32/kpatch app/libs/armeabi-v7a/libkpatch.so
+          "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" -h app/libs/armeabi-v7a/libkpatch.so | grep -q 'ELF32'
+
+      - name: Verify userspace/kernel ABI selection matrix
+        run: |
+          set -euo pipefail
+          for userspace in armeabi-v7a arm64-v8a; do
+            for kernel in armeabi-v7a arm64-v8a; do
+              echo "=== userspace=$userspace kernel=$kernel ==="
+              ./gradlew --no-daemon \
+                -PapatchAbi="$userspace" \
+                -PkernelPatchAbi="$kernel" \
+                -PapatchSkipKernelPatchDownloads=true \
+                verifyAbiSelectionConfiguration
+            done
+          done
+
+      - name: Build ARM32 debug APK (ARM64 kernel payload configuration)
+        run: |
+          ./gradlew --no-daemon \
+            -PapatchAbi=armeabi-v7a \
+            -PkernelPatchAbi=arm64-v8a \
+            -PapatchSkipKernelPatchDownloads=true \
+            clean assembleDebug
+
+      - name: Verify APK ABI contents
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK=$(find app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' -print -quit)
+          test -n "$APK"
+          unzip -Z1 "$APK" | tee apk-entries.txt
+          grep -q '^lib/armeabi-v7a/libandroidx.graphics.path.so$' apk-entries.txt
+          grep -q '^lib/armeabi-v7a/libapjni.so$' apk-entries.txt
+          grep -q '^lib/armeabi-v7a/libapd.so
+            echo "Unexpected ARM64 native library in ARM32 APK" >&2
+            exit 1
+          fi
+
+          # This is an installable ARM32 app build, not yet a boot-patching build.
+          # Never silently accept ARM64 tools or omit the payload requirements.
+          for tool in libkptools.so libbusybox.so libkpatch.so libbootctl.so; do
+            if grep -q "^lib/armeabi-v7a/$tool$" apk-entries.txt; then
+              echo "Found ARM32 patch tool: $tool"
+            else
+              echo "Not yet available for ARM32: $tool"
+            fi
+          done
+          if ! grep -q '^assets/kpimg$' apk-entries.txt; then
+            echo "KernelPatch kpimg payload is not present for ARM32; boot patching remains unavailable."
+          fi
+          echo "Verified ARM32 installable APK (experimental; boot patching requires all native tools and kpimg): $APK"
+
+      - name: Upload ARM32 experimental APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: APatch-ARM32-Experimental
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
+ apk-entries.txt
+          grep -q '^lib/armeabi-v7a/libkptools.so
+            echo "Unexpected ARM64 native library in ARM32 APK" >&2
+            exit 1
+          fi
+
+          # This is an installable ARM32 app build, not yet a boot-patching build.
+          # Never silently accept ARM64 tools or omit the payload requirements.
+          for tool in libkptools.so libbusybox.so libkpatch.so libbootctl.so; do
+            if grep -q "^lib/armeabi-v7a/$tool$" apk-entries.txt; then
+              echo "Found ARM32 patch tool: $tool"
+            else
+              echo "Not yet available for ARM32: $tool"
+            fi
+          done
+          if ! grep -q '^assets/kpimg$' apk-entries.txt; then
+            echo "KernelPatch kpimg payload is not present for ARM32; boot patching remains unavailable."
+          fi
+          echo "Verified ARM32 installable APK (experimental; boot patching requires all native tools and kpimg): $APK"
+
+      - name: Upload ARM32 experimental APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: APatch-ARM32-Experimental
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
+ apk-entries.txt
+          if grep -q '^lib/arm64-v8a/' apk-entries.txt; then
+            echo "Unexpected ARM64 native library in ARM32 APK" >&2
+            exit 1
+          fi
+
+          # This is an installable ARM32 app build, not yet a boot-patching build.
+          # Never silently accept ARM64 tools or omit the payload requirements.
+          for tool in libkptools.so libbusybox.so libkpatch.so libbootctl.so; do
+            if grep -q "^lib/armeabi-v7a/$tool$" apk-entries.txt; then
+              echo "Found ARM32 patch tool: $tool"
+            else
+              echo "Not yet available for ARM32: $tool"
+            fi
+          done
+          if ! grep -q '^assets/kpimg$' apk-entries.txt; then
+            echo "KernelPatch kpimg payload is not present for ARM32; boot patching remains unavailable."
+          fi
+          echo "Verified ARM32 installable APK (experimental; boot patching requires all native tools and kpimg): $APK"
+
+      - name: Upload ARM32 experimental APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: APatch-ARM32-Experimental
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
+ .config
+          grep -q '^CONFIG_FEATURE_SH_STANDALONE=y
+        run: |
+          set -euo pipefail
+          NDK="$ANDROID_HOME/ndk/29.0.14206865"
+          cmake -S KernelPatch/user_deprecated -B KernelPatch/user_deprecated-build-arm32 \
+            -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=armeabi-v7a \
+            -DANDROID_PLATFORM=26 \
+            -DKP_BUILD_ANDROID_USERSPACE=ON \
+            -DCMAKE_BUILD_TYPE=Release
+          cmake --build KernelPatch/user_deprecated-build-arm32 --target kpatch --parallel 2
+          install -m 0755 KernelPatch/user_deprecated-build-arm32/kpatch app/libs/armeabi-v7a/libkpatch.so
+          "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" -h app/libs/armeabi-v7a/libkpatch.so | grep -q 'ELF32'
+
+      - name: Verify userspace/kernel ABI selection matrix
+        run: |
+          set -euo pipefail
+          for userspace in armeabi-v7a arm64-v8a; do
+            for kernel in armeabi-v7a arm64-v8a; do
+              echo "=== userspace=$userspace kernel=$kernel ==="
+              ./gradlew --no-daemon \
+                -PapatchAbi="$userspace" \
+                -PkernelPatchAbi="$kernel" \
+                -PapatchSkipKernelPatchDownloads=true \
+                verifyAbiSelectionConfiguration
+            done
+          done
+
+      - name: Build ARM32 debug APK (ARM64 kernel payload configuration)
+        run: |
+          ./gradlew --no-daemon \
+            -PapatchAbi=armeabi-v7a \
+            -PkernelPatchAbi=arm64-v8a \
+            -PapatchSkipKernelPatchDownloads=true \
+            clean assembleDebug
+
+      - name: Verify APK ABI contents
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK=$(find app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' -print -quit)
+          test -n "$APK"
+          unzip -Z1 "$APK" | tee apk-entries.txt
+          grep -q '^lib/armeabi-v7a/libandroidx.graphics.path.so$' apk-entries.txt
+          grep -q '^lib/armeabi-v7a/libapjni.so$' apk-entries.txt
+          grep -q '^lib/armeabi-v7a/libapd.so
+            echo "Unexpected ARM64 native library in ARM32 APK" >&2
+            exit 1
+          fi
+
+          # This is an installable ARM32 app build, not yet a boot-patching build.
+          # Never silently accept ARM64 tools or omit the payload requirements.
+          for tool in libkptools.so libbusybox.so libkpatch.so libbootctl.so; do
+            if grep -q "^lib/armeabi-v7a/$tool$" apk-entries.txt; then
+              echo "Found ARM32 patch tool: $tool"
+            else
+              echo "Not yet available for ARM32: $tool"
+            fi
+          done
+          if ! grep -q '^assets/kpimg$' apk-entries.txt; then
+            echo "KernelPatch kpimg payload is not present for ARM32; boot patching remains unavailable."
+          fi
+          echo "Verified ARM32 installable APK (experimental; boot patching requires all native tools and kpimg): $APK"
+
+      - name: Upload ARM32 experimental APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: APatch-ARM32-Experimental
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
+ apk-entries.txt
+          grep -q '^lib/armeabi-v7a/libkptools.so
+            echo "Unexpected ARM64 native library in ARM32 APK" >&2
+            exit 1
+          fi
+
+          # This is an installable ARM32 app build, not yet a boot-patching build.
+          # Never silently accept ARM64 tools or omit the payload requirements.
+          for tool in libkptools.so libbusybox.so libkpatch.so libbootctl.so; do
+            if grep -q "^lib/armeabi-v7a/$tool$" apk-entries.txt; then
+              echo "Found ARM32 patch tool: $tool"
+            else
+              echo "Not yet available for ARM32: $tool"
+            fi
+          done
+          if ! grep -q '^assets/kpimg$' apk-entries.txt; then
+            echo "KernelPatch kpimg payload is not present for ARM32; boot patching remains unavailable."
+          fi
+          echo "Verified ARM32 installable APK (experimental; boot patching requires all native tools and kpimg): $APK"
+
+      - name: Upload ARM32 experimental APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: APatch-ARM32-Experimental
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
+ apk-entries.txt
+          if grep -q '^lib/arm64-v8a/' apk-entries.txt; then
+            echo "Unexpected ARM64 native library in ARM32 APK" >&2
+            exit 1
+          fi
+
+          # This is an installable ARM32 app build, not yet a boot-patching build.
+          # Never silently accept ARM64 tools or omit the payload requirements.
+          for tool in libkptools.so libbusybox.so libkpatch.so libbootctl.so; do
+            if grep -q "^lib/armeabi-v7a/$tool$" apk-entries.txt; then
+              echo "Found ARM32 patch tool: $tool"
+            else
+              echo "Not yet available for ARM32: $tool"
+            fi
+          done
+          if ! grep -q '^assets/kpimg$' apk-entries.txt; then
+            echo "KernelPatch kpimg payload is not present for ARM32; boot patching remains unavailable."
+          fi
+          echo "Verified ARM32 installable APK (experimental; boot patching requires all native tools and kpimg): $APK"
+
+      - name: Upload ARM32 experimental APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: APatch-ARM32-Experimental
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
+ .config
+          make -j2
+          test -x busybox
+          mkdir -p "$GITHUB_WORKSPACE/app/libs/armeabi-v7a"
+          install -m 0755 busybox "$GITHUB_WORKSPACE/app/libs/armeabi-v7a/libbusybox.so"
+          "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" -h "$GITHUB_WORKSPACE/app/libs/armeabi-v7a/libbusybox.so" | grep -q 'ELF32'
+          "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" -h "$GITHUB_WORKSPACE/app/libs/armeabi-v7a/libbusybox.so" | grep -q 'ARM'
+
       - name: Build legacy ARM32 kpatch compatibility executable
         shell: bash
         run: |
