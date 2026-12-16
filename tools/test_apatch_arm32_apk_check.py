@@ -14,8 +14,7 @@ from unittest.mock import patch
 import apatch_arm32_apk_check as checker
 
 
-def make_arm32_pie() -> bytes:
-    interpreter = b"/system/bin/linker\0"
+def make_arm32_pie(interpreter: bytes = b"/system/bin/linker\0") -> bytes:
     data = bytearray(84 + len(interpreter))
     data[:4] = b"\x7fELF"
     data[4:7] = bytes((1, 1, 1))
@@ -37,8 +36,8 @@ def make_kpimg(flags: int = 0) -> bytes:
 
 class ApkCheckerTests(unittest.TestCase):
     def create_apk(self, path: str, *, kpimg_flags: int = 0, add_arm64: bool = False,
-                   bad_elf: bool = False) -> None:
-        elf = bytearray(make_arm32_pie())
+                   bad_elf: bool = False, interpreter: bytes = b"/system/bin/linker\0") -> None:
+        elf = bytearray(make_arm32_pie(interpreter))
         if bad_elf:
             elf[4] = 2
         with zipfile.ZipFile(path, "w") as apk:
@@ -82,11 +81,7 @@ class ApkCheckerTests(unittest.TestCase):
     def test_invalid_interpreter_fails(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             apk = os.path.join(tmp, "bad-interpreter.apk")
-            self.create_apk(apk)
-            with zipfile.ZipFile(apk, "a") as archive:
-                elf = bytearray(archive.read(f"lib/{checker.ABI}/libkptools.so"))
-                elf[84:84 + len(b"/system/bin/linker\0")] = b"/system/bin/linker64\0"
-                archive.writestr(f"lib/{checker.ABI}/libkptools.so", bytes(elf))
+            self.create_apk(apk, interpreter=b"/system/bin/linker64\\0")
             self.assertEqual(self.run_checker(apk), 1)
 
 
