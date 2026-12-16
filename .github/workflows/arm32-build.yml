@@ -127,15 +127,400 @@ jobs:
           mkdir -p /tmp/busybox-src
           tar -xjf /tmp/busybox.tar.bz2 --strip-components=1 -C /tmp/busybox-src
           cd /tmp/busybox-src
-          CC="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/armv7a-linux-androideabi26-clang"
+          TOOLBIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          CC="$TOOLBIN/armv7a-linux-androideabi26-clang"
           make ARCH=arm CC="$CC" HOSTCC=cc defconfig
-          # APatch scripts run under BusyBox ash and use applets without PATH dependence.
-          sed -i 's/^# CONFIG_FEATURE_SH_STANDALONE is not set$/CONFIG_FEATURE_SH_STANDALONE=y/' .config
-          sed -i 's/^# CONFIG_FEATURE_PREFER_APPLETS is not set$/CONFIG_FEATURE_PREFER_APPLETS=y/' .config
-          grep -q '^CONFIG_ASH=y$' .config
-          grep -q '^CONFIG_FEATURE_SH_STANDALONE=y$' .config
-          grep -q '^CONFIG_FEATURE_PREFER_APPLETS=y$' .config
-          make ARCH=arm CC="$CC" HOSTCC=cc -j2
+          # APatch scripts invoke "busybox sh" and rely on ash applets.
+          sed -i \
+            -e 's/^# CONFIG_ASH is not set$/CONFIG_ASH=y/' \
+            -e 's/^# CONFIG_SH_IS_ASH is not set$/CONFIG_SH_IS_ASH=y/' \
+            -e 's/^# CONFIG_FEATURE_SH_STANDALONE is not set$/CONFIG_FEATURE_SH_STANDALONE=y/' \
+            -e 's/^# CONFIG_FEATURE_PREFER_APPLETS is not set$/CONFIG_FEATURE_PREFER_APPLETS=y/' .config
+          grep -q '^CONFIG_ASH=y
+          test -x busybox
+          mkdir -p "$GITHUB_WORKSPACE/app/libs/armeabi-v7a"
+          install -m 0755 busybox "$GITHUB_WORKSPACE/app/libs/armeabi-v7a/libbusybox.so"
+          "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" -h "$GITHUB_WORKSPACE/app/libs/armeabi-v7a/libbusybox.so" | grep -q 'ELF32'
+          "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" -h "$GITHUB_WORKSPACE/app/libs/armeabi-v7a/libbusybox.so" | grep -q 'ARM'
+
+      - name: Build legacy ARM32 kpatch compatibility executable
+        shell: bash
+        run: |
+          set -euo pipefail
+          NDK="$ANDROID_HOME/ndk/29.0.14206865"
+          cmake -S KernelPatch/user_deprecated -B KernelPatch/user_deprecated-build-arm32 \
+            -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=armeabi-v7a \
+            -DANDROID_PLATFORM=26 \
+            -DKP_BUILD_ANDROID_USERSPACE=ON \
+            -DCMAKE_BUILD_TYPE=Release
+          cmake --build KernelPatch/user_deprecated-build-arm32 --target kpatch --parallel 2
+          install -m 0755 KernelPatch/user_deprecated-build-arm32/kpatch app/libs/armeabi-v7a/libkpatch.so
+          "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" -h app/libs/armeabi-v7a/libkpatch.so | grep -q 'ELF32'
+
+      - name: Verify userspace/kernel ABI selection matrix
+        run: |
+          set -euo pipefail
+          for userspace in armeabi-v7a arm64-v8a; do
+            for kernel in armeabi-v7a arm64-v8a; do
+              echo "=== userspace=$userspace kernel=$kernel ==="
+              ./gradlew --no-daemon \
+                -PapatchAbi="$userspace" \
+                -PkernelPatchAbi="$kernel" \
+                -PapatchSkipKernelPatchDownloads=true \
+                verifyAbiSelectionConfiguration
+            done
+          done
+
+      - name: Build ARM32 debug APK (ARM64 kernel payload configuration)
+        run: |
+          ./gradlew --no-daemon \
+            -PapatchAbi=armeabi-v7a \
+            -PkernelPatchAbi=arm64-v8a \
+            -PapatchSkipKernelPatchDownloads=true \
+            clean assembleDebug
+
+      - name: Verify APK ABI contents
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK=$(find app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' -print -quit)
+          test -n "$APK"
+          unzip -Z1 "$APK" | tee apk-entries.txt
+
+          # Only the selected 32-bit Android userspace libraries may be present.
+          for lib in libandroidx.graphics.path.so libapjni.so libapd.so libkptools.so libbusybox.so libkpatch.so; do
+            grep -Fxq "lib/armeabi-v7a/$lib" apk-entries.txt || {
+              echo "Required ARM32 APK library missing: $lib" >&2
+              exit 1
+            }
+          done
+          if grep -q '^lib/arm64-v8a/' apk-entries.txt; then
+            echo "Unexpected ARM64 userspace library in ARM32 APK" >&2
+            exit 1
+          fi
+
+          # bootctl is intentionally optional; only next-slot installation needs it.
+          if grep -Fxq 'lib/armeabi-v7a/libbootctl.so' apk-entries.txt; then
+            echo "ARM32 bootctl included."
+          else
+            echo "ARM32 bootctl not included; next-slot installation will be disabled."
+          fi
+
+          grep -Fxq 'assets/kpimg' apk-entries.txt
+          unzip -p "$APK" assets/kpimg > /tmp/apk-kpimg
+          python3 - <<'PY'
+          from pathlib import Path
+          b = Path("/tmp/apk-kpimg").read_bytes()
+          if len(b) < 64 or b[:6] != b"KP1158" or (b[16] & 0x0c) != 0:
+              raise SystemExit("APK does not contain a valid ARM64 KernelPatch payload")
+          print(f"APK contains ARM64 kpimg ({len(b)} bytes)")
+          PY
+
+          NDK="$ANDROID_HOME/ndk/29.0.14206865"
+          for lib in libkptools.so libbusybox.so libkpatch.so; do
+            "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" -h "app/libs/armeabi-v7a/$lib" | grep -q 'Class:.*ELF32'
+            "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" -h "app/libs/armeabi-v7a/$lib" | grep -q 'Machine:.*ARM'
+          done
+          echo "Verified ARM32 userspace tools with ARM64 kpimg: $APK"
+
+      - name: Upload ARM32 experimental APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: APatch-ARM32-Experimental
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
+ .config
+          grep -q '^CONFIG_SH_IS_ASH=y
+          test -x busybox
+          mkdir -p "$GITHUB_WORKSPACE/app/libs/armeabi-v7a"
+          install -m 0755 busybox "$GITHUB_WORKSPACE/app/libs/armeabi-v7a/libbusybox.so"
+          "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" -h "$GITHUB_WORKSPACE/app/libs/armeabi-v7a/libbusybox.so" | grep -q 'ELF32'
+          "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" -h "$GITHUB_WORKSPACE/app/libs/armeabi-v7a/libbusybox.so" | grep -q 'ARM'
+
+      - name: Build legacy ARM32 kpatch compatibility executable
+        shell: bash
+        run: |
+          set -euo pipefail
+          NDK="$ANDROID_HOME/ndk/29.0.14206865"
+          cmake -S KernelPatch/user_deprecated -B KernelPatch/user_deprecated-build-arm32 \
+            -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=armeabi-v7a \
+            -DANDROID_PLATFORM=26 \
+            -DKP_BUILD_ANDROID_USERSPACE=ON \
+            -DCMAKE_BUILD_TYPE=Release
+          cmake --build KernelPatch/user_deprecated-build-arm32 --target kpatch --parallel 2
+          install -m 0755 KernelPatch/user_deprecated-build-arm32/kpatch app/libs/armeabi-v7a/libkpatch.so
+          "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" -h app/libs/armeabi-v7a/libkpatch.so | grep -q 'ELF32'
+
+      - name: Verify userspace/kernel ABI selection matrix
+        run: |
+          set -euo pipefail
+          for userspace in armeabi-v7a arm64-v8a; do
+            for kernel in armeabi-v7a arm64-v8a; do
+              echo "=== userspace=$userspace kernel=$kernel ==="
+              ./gradlew --no-daemon \
+                -PapatchAbi="$userspace" \
+                -PkernelPatchAbi="$kernel" \
+                -PapatchSkipKernelPatchDownloads=true \
+                verifyAbiSelectionConfiguration
+            done
+          done
+
+      - name: Build ARM32 debug APK (ARM64 kernel payload configuration)
+        run: |
+          ./gradlew --no-daemon \
+            -PapatchAbi=armeabi-v7a \
+            -PkernelPatchAbi=arm64-v8a \
+            -PapatchSkipKernelPatchDownloads=true \
+            clean assembleDebug
+
+      - name: Verify APK ABI contents
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK=$(find app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' -print -quit)
+          test -n "$APK"
+          unzip -Z1 "$APK" | tee apk-entries.txt
+
+          # Only the selected 32-bit Android userspace libraries may be present.
+          for lib in libandroidx.graphics.path.so libapjni.so libapd.so libkptools.so libbusybox.so libkpatch.so; do
+            grep -Fxq "lib/armeabi-v7a/$lib" apk-entries.txt || {
+              echo "Required ARM32 APK library missing: $lib" >&2
+              exit 1
+            }
+          done
+          if grep -q '^lib/arm64-v8a/' apk-entries.txt; then
+            echo "Unexpected ARM64 userspace library in ARM32 APK" >&2
+            exit 1
+          fi
+
+          # bootctl is intentionally optional; only next-slot installation needs it.
+          if grep -Fxq 'lib/armeabi-v7a/libbootctl.so' apk-entries.txt; then
+            echo "ARM32 bootctl included."
+          else
+            echo "ARM32 bootctl not included; next-slot installation will be disabled."
+          fi
+
+          grep -Fxq 'assets/kpimg' apk-entries.txt
+          unzip -p "$APK" assets/kpimg > /tmp/apk-kpimg
+          python3 - <<'PY'
+          from pathlib import Path
+          b = Path("/tmp/apk-kpimg").read_bytes()
+          if len(b) < 64 or b[:6] != b"KP1158" or (b[16] & 0x0c) != 0:
+              raise SystemExit("APK does not contain a valid ARM64 KernelPatch payload")
+          print(f"APK contains ARM64 kpimg ({len(b)} bytes)")
+          PY
+
+          NDK="$ANDROID_HOME/ndk/29.0.14206865"
+          for lib in libkptools.so libbusybox.so libkpatch.so; do
+            "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" -h "app/libs/armeabi-v7a/$lib" | grep -q 'Class:.*ELF32'
+            "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" -h "app/libs/armeabi-v7a/$lib" | grep -q 'Machine:.*ARM'
+          done
+          echo "Verified ARM32 userspace tools with ARM64 kpimg: $APK"
+
+      - name: Upload ARM32 experimental APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: APatch-ARM32-Experimental
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
+ .config
+          grep -q '^CONFIG_FEATURE_SH_STANDALONE=y
+          test -x busybox
+          mkdir -p "$GITHUB_WORKSPACE/app/libs/armeabi-v7a"
+          install -m 0755 busybox "$GITHUB_WORKSPACE/app/libs/armeabi-v7a/libbusybox.so"
+          "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" -h "$GITHUB_WORKSPACE/app/libs/armeabi-v7a/libbusybox.so" | grep -q 'ELF32'
+          "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" -h "$GITHUB_WORKSPACE/app/libs/armeabi-v7a/libbusybox.so" | grep -q 'ARM'
+
+      - name: Build legacy ARM32 kpatch compatibility executable
+        shell: bash
+        run: |
+          set -euo pipefail
+          NDK="$ANDROID_HOME/ndk/29.0.14206865"
+          cmake -S KernelPatch/user_deprecated -B KernelPatch/user_deprecated-build-arm32 \
+            -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=armeabi-v7a \
+            -DANDROID_PLATFORM=26 \
+            -DKP_BUILD_ANDROID_USERSPACE=ON \
+            -DCMAKE_BUILD_TYPE=Release
+          cmake --build KernelPatch/user_deprecated-build-arm32 --target kpatch --parallel 2
+          install -m 0755 KernelPatch/user_deprecated-build-arm32/kpatch app/libs/armeabi-v7a/libkpatch.so
+          "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" -h app/libs/armeabi-v7a/libkpatch.so | grep -q 'ELF32'
+
+      - name: Verify userspace/kernel ABI selection matrix
+        run: |
+          set -euo pipefail
+          for userspace in armeabi-v7a arm64-v8a; do
+            for kernel in armeabi-v7a arm64-v8a; do
+              echo "=== userspace=$userspace kernel=$kernel ==="
+              ./gradlew --no-daemon \
+                -PapatchAbi="$userspace" \
+                -PkernelPatchAbi="$kernel" \
+                -PapatchSkipKernelPatchDownloads=true \
+                verifyAbiSelectionConfiguration
+            done
+          done
+
+      - name: Build ARM32 debug APK (ARM64 kernel payload configuration)
+        run: |
+          ./gradlew --no-daemon \
+            -PapatchAbi=armeabi-v7a \
+            -PkernelPatchAbi=arm64-v8a \
+            -PapatchSkipKernelPatchDownloads=true \
+            clean assembleDebug
+
+      - name: Verify APK ABI contents
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK=$(find app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' -print -quit)
+          test -n "$APK"
+          unzip -Z1 "$APK" | tee apk-entries.txt
+
+          # Only the selected 32-bit Android userspace libraries may be present.
+          for lib in libandroidx.graphics.path.so libapjni.so libapd.so libkptools.so libbusybox.so libkpatch.so; do
+            grep -Fxq "lib/armeabi-v7a/$lib" apk-entries.txt || {
+              echo "Required ARM32 APK library missing: $lib" >&2
+              exit 1
+            }
+          done
+          if grep -q '^lib/arm64-v8a/' apk-entries.txt; then
+            echo "Unexpected ARM64 userspace library in ARM32 APK" >&2
+            exit 1
+          fi
+
+          # bootctl is intentionally optional; only next-slot installation needs it.
+          if grep -Fxq 'lib/armeabi-v7a/libbootctl.so' apk-entries.txt; then
+            echo "ARM32 bootctl included."
+          else
+            echo "ARM32 bootctl not included; next-slot installation will be disabled."
+          fi
+
+          grep -Fxq 'assets/kpimg' apk-entries.txt
+          unzip -p "$APK" assets/kpimg > /tmp/apk-kpimg
+          python3 - <<'PY'
+          from pathlib import Path
+          b = Path("/tmp/apk-kpimg").read_bytes()
+          if len(b) < 64 or b[:6] != b"KP1158" or (b[16] & 0x0c) != 0:
+              raise SystemExit("APK does not contain a valid ARM64 KernelPatch payload")
+          print(f"APK contains ARM64 kpimg ({len(b)} bytes)")
+          PY
+
+          NDK="$ANDROID_HOME/ndk/29.0.14206865"
+          for lib in libkptools.so libbusybox.so libkpatch.so; do
+            "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" -h "app/libs/armeabi-v7a/$lib" | grep -q 'Class:.*ELF32'
+            "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" -h "app/libs/armeabi-v7a/$lib" | grep -q 'Machine:.*ARM'
+          done
+          echo "Verified ARM32 userspace tools with ARM64 kpimg: $APK"
+
+      - name: Upload ARM32 experimental APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: APatch-ARM32-Experimental
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
+ .config
+          grep -q '^CONFIG_FEATURE_PREFER_APPLETS=y
+          test -x busybox
+          mkdir -p "$GITHUB_WORKSPACE/app/libs/armeabi-v7a"
+          install -m 0755 busybox "$GITHUB_WORKSPACE/app/libs/armeabi-v7a/libbusybox.so"
+          "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" -h "$GITHUB_WORKSPACE/app/libs/armeabi-v7a/libbusybox.so" | grep -q 'ELF32'
+          "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" -h "$GITHUB_WORKSPACE/app/libs/armeabi-v7a/libbusybox.so" | grep -q 'ARM'
+
+      - name: Build legacy ARM32 kpatch compatibility executable
+        shell: bash
+        run: |
+          set -euo pipefail
+          NDK="$ANDROID_HOME/ndk/29.0.14206865"
+          cmake -S KernelPatch/user_deprecated -B KernelPatch/user_deprecated-build-arm32 \
+            -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=armeabi-v7a \
+            -DANDROID_PLATFORM=26 \
+            -DKP_BUILD_ANDROID_USERSPACE=ON \
+            -DCMAKE_BUILD_TYPE=Release
+          cmake --build KernelPatch/user_deprecated-build-arm32 --target kpatch --parallel 2
+          install -m 0755 KernelPatch/user_deprecated-build-arm32/kpatch app/libs/armeabi-v7a/libkpatch.so
+          "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" -h app/libs/armeabi-v7a/libkpatch.so | grep -q 'ELF32'
+
+      - name: Verify userspace/kernel ABI selection matrix
+        run: |
+          set -euo pipefail
+          for userspace in armeabi-v7a arm64-v8a; do
+            for kernel in armeabi-v7a arm64-v8a; do
+              echo "=== userspace=$userspace kernel=$kernel ==="
+              ./gradlew --no-daemon \
+                -PapatchAbi="$userspace" \
+                -PkernelPatchAbi="$kernel" \
+                -PapatchSkipKernelPatchDownloads=true \
+                verifyAbiSelectionConfiguration
+            done
+          done
+
+      - name: Build ARM32 debug APK (ARM64 kernel payload configuration)
+        run: |
+          ./gradlew --no-daemon \
+            -PapatchAbi=armeabi-v7a \
+            -PkernelPatchAbi=arm64-v8a \
+            -PapatchSkipKernelPatchDownloads=true \
+            clean assembleDebug
+
+      - name: Verify APK ABI contents
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK=$(find app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' -print -quit)
+          test -n "$APK"
+          unzip -Z1 "$APK" | tee apk-entries.txt
+
+          # Only the selected 32-bit Android userspace libraries may be present.
+          for lib in libandroidx.graphics.path.so libapjni.so libapd.so libkptools.so libbusybox.so libkpatch.so; do
+            grep -Fxq "lib/armeabi-v7a/$lib" apk-entries.txt || {
+              echo "Required ARM32 APK library missing: $lib" >&2
+              exit 1
+            }
+          done
+          if grep -q '^lib/arm64-v8a/' apk-entries.txt; then
+            echo "Unexpected ARM64 userspace library in ARM32 APK" >&2
+            exit 1
+          fi
+
+          # bootctl is intentionally optional; only next-slot installation needs it.
+          if grep -Fxq 'lib/armeabi-v7a/libbootctl.so' apk-entries.txt; then
+            echo "ARM32 bootctl included."
+          else
+            echo "ARM32 bootctl not included; next-slot installation will be disabled."
+          fi
+
+          grep -Fxq 'assets/kpimg' apk-entries.txt
+          unzip -p "$APK" assets/kpimg > /tmp/apk-kpimg
+          python3 - <<'PY'
+          from pathlib import Path
+          b = Path("/tmp/apk-kpimg").read_bytes()
+          if len(b) < 64 or b[:6] != b"KP1158" or (b[16] & 0x0c) != 0:
+              raise SystemExit("APK does not contain a valid ARM64 KernelPatch payload")
+          print(f"APK contains ARM64 kpimg ({len(b)} bytes)")
+          PY
+
+          NDK="$ANDROID_HOME/ndk/29.0.14206865"
+          for lib in libkptools.so libbusybox.so libkpatch.so; do
+            "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" -h "app/libs/armeabi-v7a/$lib" | grep -q 'Class:.*ELF32'
+            "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" -h "app/libs/armeabi-v7a/$lib" | grep -q 'Machine:.*ARM'
+          done
+          echo "Verified ARM32 userspace tools with ARM64 kpimg: $APK"
+
+      - name: Upload ARM32 experimental APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: APatch-ARM32-Experimental
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
+ .config
+          make ARCH=arm CC="$CC" LD="$CC" AR="$TOOLBIN/llvm-ar" NM="$TOOLBIN/llvm-nm" STRIP="$TOOLBIN/llvm-strip" HOSTCC=cc -j2
           test -x busybox
           mkdir -p "$GITHUB_WORKSPACE/app/libs/armeabi-v7a"
           install -m 0755 busybox "$GITHUB_WORKSPACE/app/libs/armeabi-v7a/libbusybox.so"
