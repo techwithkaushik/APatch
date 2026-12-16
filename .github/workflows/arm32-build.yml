@@ -115,6 +115,19 @@ jobs:
           print(f"Validated ARM64 kpimg: {len(b)} bytes, flags=0x{flags:02x}")
           PY
 
+      - name: Build host kptools and exercise real ARM64 boot image
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp KernelPatch/kernel/include/preset.h KernelPatch/tools/preset.h
+          cmake -S KernelPatch/tools -B KernelPatch/tools-build-host -DCMAKE_BUILD_TYPE=Release
+          cmake --build KernelPatch/tools-build-host --target kptools --parallel 2
+          test -x KernelPatch/tools-build-host/kptools
+          python3 tools/test_real_kernelpatch_bootimg.py \
+            --kptools KernelPatch/tools-build-host/kptools \
+            --kpimg app/src/main/assets/kpimg \
+            --boot-image KernelPatch/arm32/boot_cattail.img
+
       - name: Build ARM32 kptools from maintained KernelPatch source
         shell: bash
         run: |
