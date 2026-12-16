@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import me.bmax.apatch.apApp
 import me.bmax.apatch.ui.page.patch.PatchMode
 import me.bmax.apatch.ui.page.patch.PatchUiState
 import me.bmax.apatch.ui.page.patch.utils.PatchEngine
@@ -62,10 +63,12 @@ class PatchModeViewModel : ViewModel() {
             val root = rootAvailable()
             val ab = isABDevice()
             val jailbreak = isJailbreakMode()
+            val bootctlAvailable = java.io.File(apApp.applicationInfo.nativeLibraryDir, "libbootctl.so").isFile
             _uiState.update {
                 it.copy(
                     rootAvailable = root,
                     isAbDevice = ab,
+                    bootctlAvailable = bootctlAvailable,
                     jailbreakBlocked = jailbreak,
                     isProbing = false
                 )
