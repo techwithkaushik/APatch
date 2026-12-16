@@ -18,6 +18,7 @@ on:
       - '.github/workflows/arm32-build.yml'
       - 'app/**'
       - 'apd/**'
+      - 'tools/**'
       - 'build.gradle.kts'
       - 'gradle/**'
       - 'version.properties'
