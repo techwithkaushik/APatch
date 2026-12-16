@@ -172,7 +172,12 @@ esac
 
     def test_manager_stages_persistent_original_backup_for_unpatcher(self):
         engine = (ROOT / "app/src/main/java/me/bmax/apatch/ui/page/patch/utils/PatchEngine.kt").read_text()
-        self.assertIn('"test -s /data/adb/ap/ori.img && cp /data/adb/ap/ori.img ori.img && test -s ori.img || exit 1"', engine)
+        job = engine[engine.index("suspend fun doUnpatch"):engine.index("suspend fun doPatch")]
+        self.assertIn('"test -s /data/adb/ap/ori.img"', job)
+        self.assertIn('"cp /data/adb/ap/ori.img ori.img"', job)
+        self.assertIn('"test -s ori.img"', job)
+        self.assertLess(job.index('"test -s /data/adb/ap/ori.img"'), job.index('"cp /data/adb/ap/ori.img ori.img"'))
+        self.assertLess(job.index('"cp /data/adb/ap/ori.img ori.img"'), job.index('"./busybox sh ./boot_unpatch.sh $bootDev"'))
         self.assertNotIn('"cp /data/adb/ap/ori.img new-boot.img"', engine)
 
     def test_unpatch_failure_stops_before_apatch_data_cleanup(self):
