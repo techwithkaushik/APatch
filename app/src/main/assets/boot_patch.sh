@@ -80,12 +80,35 @@ if ! ./kptools -i kernel -f | grep -q CONFIG_KALLSYMS=y; then
 	exit 1
 fi
 
-if ./kptools -i kernel -l | grep -q patched=false; then
-	echo "- Backing boot.img "
-  cp "$BOOTIMAGE" "ori.img" >/dev/null 2>&1
+PATCH_INFO=$(./kptools -i kernel -l)
+list_rc=$?
+if [ "$list_rc" -ne 0 ]; then
+  >&2 echo "- Failed to inspect kernel patch metadata: $list_rc"
+  exit "$list_rc"
 fi
 
-mv kernel kernel.ori
+if printf '%s\\n' "$PATCH_INFO" | grep -q 'patched=false'; then
+  echo "- Backing up original boot image"
+  if [ ! -f "ori.img" ]; then
+    cp "$BOOTIMAGE" "ori.img.tmp" || {
+      >&2 echo "- Failed to create original boot image backup"
+      exit 1
+    }
+    mv "ori.img.tmp" "ori.img" || {
+      >&2 echo "- Failed to finalize original boot image backup"
+      exit 1
+    }
+  fi
+elif [ ! -f "ori.img" ]; then
+  >&2 echo "- Kernel is already patched but the original ori.img backup is missing."
+  >&2 echo "- Refusing to update a patch without a recoverable original image."
+  exit 1
+fi
+
+mv kernel kernel.ori || {
+  >&2 echo "- Failed to preserve extracted kernel before patching"
+  exit 1
+}
 
 echo "- Patching kernel"
 
