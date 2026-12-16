@@ -395,7 +395,7 @@ if (!skipKernelPatchDownloads) {
     }
     tasks.getByName("preBuild").dependsOn("verifySelectedKernelPatchPayloads")
     // KernelPatch currently publishes Jailbreak KOs for ARM64 only.
-    if (apatchAbi == "arm64-v8a") {
+    if (kernelPatchAbi == "arm64-v8a") {
         tasks.getByName("preBuild").dependsOn("downloadJailbreakKo")
     }
 }
