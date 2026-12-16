@@ -81,7 +81,7 @@ class ApkCheckerTests(unittest.TestCase):
     def test_invalid_interpreter_fails(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             apk = os.path.join(tmp, "bad-interpreter.apk")
-            self.create_apk(apk, interpreter=b"/system/bin/linker64\\0")
+            self.create_apk(apk, interpreter=b"/system/bin/linker64\0")
             self.assertEqual(self.run_checker(apk), 1)
 
     def test_unterminated_interpreter_fails(self) -> None:
