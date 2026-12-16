@@ -175,6 +175,24 @@ esac
         self.assertIn('"test -s /data/adb/ap/ori.img && cp /data/adb/ap/ori.img ori.img && test -s ori.img || exit 1"', engine)
         self.assertNotIn('"cp /data/adb/ap/ori.img new-boot.img"', engine)
 
+    def test_unpatch_failure_stops_before_apatch_data_cleanup(self):
+        engine = (ROOT / "app/src/main/java/me/bmax/apatch/ui/page/patch/utils/PatchEngine.kt").read_text()
+        job = engine[engine.index("val result = shell.newJob().add(", engine.index("suspend fun doUnpatch")):]
+        job = job[:job.index(").to(logs, stderr).exec()")]
+        self.assertIn('"set -e"', job)
+        unpatch = job.index('"./busybox sh ./boot_unpatch.sh $bootDev"')
+        apd_cleanup = job.index('"rm -f ${APApplication.APD_PATH}"')
+        folder_cleanup = job.index('"rm -rf ${APApplication.APATCH_FOLDER}"')
+        self.assertLess(unpatch, apd_cleanup)
+        self.assertLess(apd_cleanup, folder_cleanup)
+
+    def test_legacy_backup_migration_never_overwrites_valid_backup(self):
+        engine = (ROOT / "app/src/main/java/me/bmax/apatch/ui/page/patch/utils/PatchEngine.kt").read_text()
+        migration = engine[engine.index("private fun migrateOriImage"):engine.index("suspend fun doUnpatch")]
+        self.assertIn('if (dst.isFile && dst.length() > 0L)', migration)
+        self.assertIn('"ori.img.migrate.tmp"', migration)
+        self.assertIn('tmp.length() != src.length()', migration)
+
 
 if __name__ == "__main__":
     unittest.main()
