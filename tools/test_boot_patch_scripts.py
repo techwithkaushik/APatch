@@ -109,6 +109,25 @@ esac
         self.assertEqual(len(patch_calls), 1)
         self.assertNotIn("false", patch_calls[0])
 
+    def test_patch_replaces_empty_backup_before_modifying_kernel(self):
+        (self.work / "ori.img").write_bytes(b"")
+        (self.work / "ori.img.tmp").write_bytes(b"stale-partial-backup")
+
+        result = self.run_patch("su", "boot.img", "false")
+
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual((self.work / "ori.img").read_bytes(), b"original-boot-image")
+        self.assertFalse((self.work / "ori.img.tmp").exists())
+
+    def test_patch_refuses_backup_path_that_is_not_a_file(self):
+        (self.work / "ori.img").mkdir()
+
+        result = self.run_patch("su", "boot.img", "false")
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("not a regular file", result.stdout)
+        self.assertFalse((self.work / "kernel.ori").exists())
+
     def test_flash_true_refuses_regular_file_target(self):
         result = self.run_patch("su", "boot.img", "true")
         self.assertNotEqual(result.returncode, 0)
