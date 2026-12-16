@@ -45,10 +45,8 @@ class PatchEngine(
     var isPrepared = false
 
     suspend fun prepareEnv() = withContext(Dispatchers.IO) {
-        migrateOriImage()
-        patchDir.deleteRecursively()
-        patchDir.mkdirs()
-
+        // Validate every ABI-specific dependency before touching the existing
+        // patch workspace or migrating the user's boot image.
         val execs = listOf("libkptools.so", "libbusybox.so", "libkpatch.so", "libbootctl.so")
         val info = apApp.applicationInfo
         val nativeLibDir = File(info.nativeLibraryDir)
@@ -69,6 +67,10 @@ class PatchEngine(
         }
 
         val libs = execs.map { File(nativeLibDir, it) }
+
+        migrateOriImage()
+        patchDir.deleteRecursively()
+        patchDir.mkdirs()
 
         for (lib in libs) {
             val name = lib.name.substring(3, lib.name.length - 3)
