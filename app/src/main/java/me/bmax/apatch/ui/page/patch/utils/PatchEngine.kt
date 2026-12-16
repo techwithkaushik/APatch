@@ -462,7 +462,7 @@ class PatchEngine(
         }
         val result = shell.newJob().add(
             "export ASH_STANDALONE=1", "cd $patchDir",
-            "cp /data/adb/ap/ori.img ori.img",
+            "test -s /data/adb/ap/ori.img && cp /data/adb/ap/ori.img ori.img && test -s ori.img || exit 1",
             "./busybox sh ./boot_unpatch.sh $bootDev",
             "rm -f ${APApplication.APD_PATH}",
             "rm -rf ${APApplication.APATCH_FOLDER}"
