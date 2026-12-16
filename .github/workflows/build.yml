@@ -3,7 +3,7 @@ name: Build Manager
 on:
   push:
     tags: [ "*" ]
-    branches: [ "main" ]
+    branches: [ "main", "arm32-port" ]
     paths:
       - '.github/workflows/build.yml'
       - 'app/**'
@@ -62,7 +62,7 @@ jobs:
           rustup default stable
           rustup update stable
           cargo install cargo-ndk
-          rustup target install aarch64-linux-android
+          rustup target install aarch64-linux-android armv7-linux-androideabi
 
       - name: Cache Rust
         uses: Swatinem/rust-cache@v2
@@ -144,6 +144,55 @@ jobs:
           path: |
             ${{ steps.sign_debug_app.outputs.signedReleaseFile }}
 
+      # Build the ARM32 Android manager with its own 32-bit JNI/APD and
+      # KernelPatch userspace tools. The packaged kpimg remains ARM64, so this
+      # APK manages and patches ARM64 boot images on 32-bit Android userspace.
+      - name: Build ARM32 manager
+        run: |
+          set -euo pipefail
+          ./gradlew -PapatchAbi=armeabi-v7a clean assembleDebug assembleRelease
+
+      - name: Sign ARM32 Release APK (v2 only)
+        id: sign_arm32_app
+        if: ${{ env.SIGNING_KEY != '' }}
+        continue-on-error: true
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+          BUILD_TOOLS_VERSION: ${{ env.BUILD_TOOL_VERSION }}
+          KEY_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          echo "$SIGNING_KEY" | base64 -d > "$RUNNER_TEMP/apatch-signing.jks"
+          export KEYSTORE_FILE="$RUNNER_TEMP/apatch-signing.jks"
+          SIGNED=$(bash .github/scripts/sign_v2_only.sh app/build/outputs/apk/release | tail -n 1)
+          echo "signedReleaseFile=$SIGNED" >> "$GITHUB_OUTPUT"
+
+      - name: Sign ARM32 Debug APK (v2 only)
+        id: sign_arm32_debug_app
+        if: ${{ env.SIGNING_KEY != '' }}
+        continue-on-error: true
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+          BUILD_TOOLS_VERSION: ${{ env.BUILD_TOOL_VERSION }}
+          KEY_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          echo "$SIGNING_KEY" | base64 -d > "$RUNNER_TEMP/apatch-signing.jks"
+          export KEYSTORE_FILE="$RUNNER_TEMP/apatch-signing.jks"
+          SIGNED=$(bash .github/scripts/sign_v2_only.sh app/build/outputs/apk/debug | tail -n 1)
+          echo "signedDebugFile=$SIGNED" >> "$GITHUB_OUTPUT"
+
+      - name: Upload ARM32 manager APKs
+        uses: actions/upload-artifact@v7
+        with:
+          name: APatch-ARM32-Android
+          path: |
+            ${{ steps.sign_arm32_app.outputs.signedReleaseFile || 'app/build/outputs/apk/release/*.apk' }}
+            ${{ steps.sign_arm32_debug_app.outputs.signedDebugFile || 'app/build/outputs/apk/debug/*.apk' }}
+          if-no-files-found: error
+
       - name: Post to channel
         if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.ref_type != 'tag' }}
         env:
@@ -174,7 +223,9 @@ jobs:
         with:
           token: ${{ github.token }}
           tag: ${{ steps.parse_version.outputs.VERSION }}
-          artifacts: ${{steps.sign_app.outputs.signedReleaseFile}}
+          artifacts: |
+            ${{ steps.sign_app.outputs.signedReleaseFile }}
+            ${{ steps.sign_arm32_app.outputs.signedReleaseFile }}
           generateReleaseNotes: true
           makeLatest: true
           replacesArtifacts: true
