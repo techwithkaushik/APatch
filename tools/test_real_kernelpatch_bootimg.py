@@ -72,7 +72,12 @@ def main():
             raise RuntimeError("fixture kernel does not expose CONFIG_KALLSYMS=y")
 
         patched = root / "kernel.patched"
-        run([tool, "-p", "-i", kernel, "-k", kpimg, "-o", patched], root)
+        # Exercise APatch's root-superkey mode rather than relying on the
+        # implicit default, so the integration covers the production CLI.
+        run([
+            tool, "-p", "-i", kernel, "-S", "arm32-integration-test-key",
+            "-k", kpimg, "-o", patched,
+        ], root)
         require_file(patched)
         patched_info = run([tool, "-i", patched, "-l"], root)
         if "patched=true" not in patched_info:
@@ -85,6 +90,10 @@ def main():
         unpatched_info = run([tool, "-i", unpatched, "-l"], root)
         if "patched=false" not in unpatched_info:
             raise RuntimeError(f"unpatched kernel still reports patched:\n{unpatched_info}")
+        if sha256(unpatched) != sha256(kernel):
+            raise RuntimeError(
+                "KernelPatch unpatch did not restore the exact pre-patch kernel bytes"
+            )
 
         # Repack into a separate image and verify that the source fixture stayed immutable.
         repacked = root / "boot-unpatched.img"
@@ -101,6 +110,10 @@ def main():
         verify_arch = run([tool, "detect-arch", verify_dir / "kernel"], verify_dir).strip()
         if verify_arch != "arm64":
             raise RuntimeError(f"repacked boot image kernel ABI changed: {verify_arch}")
+        if sha256(verify_dir / "kernel") != sha256(unpatched):
+            raise RuntimeError(
+                "repacked boot image does not contain the exact unpatched kernel bytes"
+            )
 
         print("REAL KERNELPATCH BOOT IMAGE INTEGRATION: PASS")
         print(f"original_sha256={original_hash}")
