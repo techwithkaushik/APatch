@@ -495,7 +495,7 @@ class PatchEngine(
             }
 
             val sources = mutableListOf(patchSource)
-            if (patchSource.isFile && patchSource.length() > 0L) sources.add(patchSource)
+            if (!patchSource.isFile || patchSource.length() <= 0L) sources.remove(patchSource)
             val privateSource = SuFile(privateOriBackup.absolutePath)
             if (privateSource.isFile && privateSource.length() > 0L) sources.add(privateSource)
 
