@@ -45,8 +45,12 @@ if printf '%s\n' "$PATCH_INFO" | grep -q 'patched=false'; then
 fi
 
 echo "- kernel has been patched"
-if [ -f "new-boot.img" ]; then
-  echo "- Found original backup boot image; using it for recovery"
+RESTORE_IMAGE="new-boot.img"
+if [ -f "ori.img" ]; then
+  # boot_patch.sh saves the pristine input image here before the first patch.
+  # Never treat new-boot.img (the patched repack output) as the original backup.
+  echo "- Found original ori.img backup; restoring it"
+  RESTORE_IMAGE="ori.img"
 else
   mv kernel kernel.ori || {
     >&2 echo "- Cannot preserve the patched kernel before unpatching"
@@ -69,20 +73,20 @@ else
   fi
 fi
 
-if [ -f "new-boot.img" ]; then
-  echo "- Restoring boot image"
-  flash_image new-boot.img "$BOOTIMAGE"
-  flash_rc=$?
-  case "$flash_rc" in
-    0) ;;
-    1) >&2 echo "- Restore failed: image exceeds target partition size"; exit 1 ;;
-    2) >&2 echo "- Restore failed: target partition is read-only"; exit 1 ;;
-    *) >&2 echo "- Restore failed: $flash_rc"; exit "$flash_rc" ;;
-  esac
-else
-  >&2 echo "- Restore output new-boot.img was not created"
+if [ ! -f "$RESTORE_IMAGE" ]; then
+  >&2 echo "- Restore image was not created: $RESTORE_IMAGE"
   exit 1
 fi
+
+echo "- Restoring boot image from $RESTORE_IMAGE"
+flash_image "$RESTORE_IMAGE" "$BOOTIMAGE"
+flash_rc=$?
+case "$flash_rc" in
+  0) ;;
+  1) >&2 echo "- Restore failed: image exceeds target partition size"; exit 1 ;;
+  2) >&2 echo "- Restore failed: target partition is read-only"; exit 1 ;;
+  *) >&2 echo "- Restore failed: $flash_rc"; exit "$flash_rc" ;;
+esac
 
 echo "- Boot image restore successful"
 exit 0
