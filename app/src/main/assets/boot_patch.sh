@@ -119,19 +119,27 @@ if [ "$repack_rc" -ne 0 ]; then
 fi
 
 if [ "$FLASH_TO_DEVICE" = "true" ]; then
-  # flash
-  if [ -b "$BOOTIMAGE" ] || [ -c "$BOOTIMAGE" ] && [ -f "new-boot.img" ]; then
-    echo "- Flashing new boot image"
-    flash_image new-boot.img "$BOOTIMAGE"
-    flash_rc=$?
-    if [ "$flash_rc" -ne 0 ]; then
-      >&2 echo "- Flash error: $flash_rc"
-      exit "$flash_rc"
-    fi
+  if [ ! -f "new-boot.img" ]; then
+    >&2 echo "- Flash requested, but new-boot.img was not created."
+    exit 1
+  fi
+  if [ ! -b "$BOOTIMAGE" ] && [ ! -c "$BOOTIMAGE" ]; then
+    >&2 echo "- Refusing to flash: target is not a block or character device."
+    exit 1
   fi
 
+  echo "- Flashing new boot image"
+  flash_image new-boot.img "$BOOTIMAGE"
+  flash_rc=$?
+  case "$flash_rc" in
+    0) ;;
+    1) >&2 echo "- Flash error: image exceeds target partition size"; exit 1 ;;
+    2) >&2 echo "- Flash error: target partition is read-only"; exit 1 ;;
+    *) >&2 echo "- Flash error: $flash_rc"; exit "$flash_rc" ;;
+  esac
   echo "- Successfully Flashed!"
 else
+  [ -f "new-boot.img" ] || { >&2 echo "- Patch output new-boot.img was not created."; exit 1; }
   echo "- Successfully Patched!"
 fi
 
