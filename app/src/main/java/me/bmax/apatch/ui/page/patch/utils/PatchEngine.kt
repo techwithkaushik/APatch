@@ -105,6 +105,29 @@ class PatchEngine(
             val dest = File(patchDir, script)
             apApp.assets.open(script).writeTo(dest)
         }
+        // Execute the packaged tools on-device before exposing patch actions.
+        // This catches wrong ELF ABI, linker failures, and unusable kpimg early.
+        val busyboxProbe = shellForResult(
+            shell,
+            "cd $patchDir",
+            "./busybox sh -c 'echo APATCH_BUSYBOX_READY'"
+        )
+        if (!busyboxProbe.isSuccess || busyboxProbe.out.none { it.trim() == "APATCH_BUSYBOX_READY" }) {
+            val detail = busyboxProbe.err.joinToString("\n").ifBlank { "BusyBox ash probe failed" }
+            val message = "ARM32 BusyBox could not execute on this device: $detail"
+            onError(message)
+            throw IOException(message)
+        }
+
+        val kpimgProbe = shellForResult(shell, "cd $patchDir", "./kptools -l -k kpimg")
+        if (!kpimgProbe.isSuccess || kpimgProbe.out.none { it.trim() == "[kpimg]" || it.trim() == "[kpimg]" }) {
+            val detail = kpimgProbe.err.joinToString("\n").ifBlank {
+                kpimgProbe.out.joinToString("\n").ifBlank { "kptools could not parse kpimg" }
+            }
+            val message = "ARM64 KernelPatch payload/tool validation failed: $detail"
+            onError(message)
+            throw IOException(message)
+        }
         isPrepared = true
     }
 
@@ -457,6 +480,10 @@ class PatchEngine(
     }
 
     suspend fun doPatch(state: PatchUiState, mode: PatchMode, useKey: Boolean) = withContext(Dispatchers.IO) {
+        if (mode == PatchMode.INSTALL_TO_NEXT_SLOT && !File(patchDir, "bootctl").isFile) {
+            onError("Next-slot installation is unavailable: this ARM32 build does not include a compatible bootctl binary. Use patch-only or normal install mode.")
+            return@withContext
+        }
         if (state.kimgInfo.banner.isEmpty()) {
             onError("Aborting: No valid kernel detected to patch.")
             return@withContext
@@ -551,12 +578,6 @@ class PatchEngine(
             APApplication.markNeedReboot()
         } else if (mode == PatchMode.INSTALL_TO_NEXT_SLOT) {
             logs.add("- Connecting boot hal...")
-            val bootctlFile = File(patchDir, "bootctl")
-            if (!bootctlFile.isFile) {
-                logs.add("[X] This build does not include bootctl for the device ABI; next-slot installation is unavailable.")
-                onError("bootctl is missing for this Android userspace ABI.")
-                return@withContext
-            }
             val bootctlStatus = shell.newJob().add("cd $patchDir", "chmod 0777 $patchDir/bootctl", "./bootctl hal-info").to(logs, logs).exec()
             if (!bootctlStatus.isSuccess) {
                 logs.add("[X] Failed to connect to boot hal, you may need switch slot manually")
