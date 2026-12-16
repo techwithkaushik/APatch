@@ -89,17 +89,31 @@ fi
 
 if printf '%s\n' "$PATCH_INFO" | grep -q 'patched=false'; then
   echo "- Backing up original boot image"
-  if [ ! -f "ori.img" ]; then
-    cp "$BOOTIMAGE" "ori.img.tmp" || {
-      >&2 echo "- Failed to create original boot image backup"
+  if [ -e "ori.img" ] && [ ! -f "ori.img" ]; then
+    >&2 echo "- Original boot backup path exists but is not a regular file."
+    exit 1
+  fi
+  if [ ! -s "ori.img" ]; then
+    rm -f "ori.img.tmp" || {
+      >&2 echo "- Failed to remove stale original boot backup temporary file"
       exit 1
     }
-    mv "ori.img.tmp" "ori.img" || {
+    cp "$BOOTIMAGE" "ori.img.tmp" || {
+      >&2 echo "- Failed to create original boot image backup"
+      rm -f "ori.img.tmp"
+      exit 1
+    }
+    if [ ! -s "ori.img.tmp" ]; then
+      >&2 echo "- Original boot image backup is empty."
+      rm -f "ori.img.tmp"
+      exit 1
+    fi
+    mv -f "ori.img.tmp" "ori.img" || {
       >&2 echo "- Failed to finalize original boot image backup"
       exit 1
     }
   fi
-elif [ ! -f "ori.img" ]; then
+elif [ ! -s "ori.img" ]; then
   >&2 echo "- Kernel is already patched but the original ori.img backup is missing."
   >&2 echo "- Refusing to update a patch without a recoverable original image."
   exit 1
