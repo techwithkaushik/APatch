@@ -87,7 +87,7 @@ if [ "$list_rc" -ne 0 ]; then
   exit "$list_rc"
 fi
 
-if printf '%s\\n' "$PATCH_INFO" | grep -q 'patched=false'; then
+if printf '%s\n' "$PATCH_INFO" | grep -q 'patched=false'; then
   echo "- Backing up original boot image"
   if [ ! -f "ori.img" ]; then
     cp "$BOOTIMAGE" "ori.img.tmp" || {
