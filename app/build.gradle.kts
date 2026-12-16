@@ -415,8 +415,12 @@ if (!skipKernelPatchDownloads) {
             }
 
             val nativeDir = File("${project.projectDir}/libs/$apatchAbi")
-            listOf("libkptools.so", "libkpatch.so", "libbusybox.so", "libbootctl.so")
+            // bootctl is only required for inactive-slot installation. Normal
+            // patching must remain buildable on devices without a boot-control HAL.
+            listOf("libkptools.so", "libkpatch.so", "libbusybox.so")
                 .forEach { requireElf(File(nativeDir, it), apatchAbi) }
+            File(nativeDir, "libbootctl.so").takeIf { it.isFile }
+                ?.let { requireElf(it, apatchAbi) }
         }
     }
     tasks.getByName("preBuild").dependsOn("verifySelectedKernelPatchPayloads")
