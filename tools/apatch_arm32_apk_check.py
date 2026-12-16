@@ -35,15 +35,21 @@ def check_arm_elf(data: bytes, name: str) -> None:
     if phentsize < 32 or phnum == 0 or phoff + phentsize * phnum > len(data):
         raise ValueError(f"{name}: invalid or missing ELF program header table")
     interpreter = None
+    interpreter_count = 0
     for index in range(phnum):
         offset = phoff + index * phentsize
         p_type, p_offset = struct.unpack_from("<II", data, offset)
         p_filesz = struct.unpack_from("<I", data, offset + 16)[0]
         if p_type == 3:  # PT_INTERP
-            if p_offset + p_filesz > len(data):
-                raise ValueError(f"{name}: PT_INTERP exceeds file bounds")
-            interpreter = data[p_offset:p_offset + p_filesz].rstrip(b"\0")
-            break
+            interpreter_count += 1
+            if interpreter_count > 1:
+                raise ValueError(f"{name}: multiple PT_INTERP segments")
+            if p_filesz < 2 or p_offset + p_filesz > len(data):
+                raise ValueError(f"{name}: invalid or out-of-bounds PT_INTERP")
+            raw_interpreter = data[p_offset:p_offset + p_filesz]
+            if raw_interpreter[-1] != 0 or b"\0" in raw_interpreter[:-1]:
+                raise ValueError(f"{name}: malformed PT_INTERP string")
+            interpreter = raw_interpreter[:-1]
     if interpreter != b"/system/bin/linker":
         raise ValueError(f"{name}: expected Android 32-bit linker, got {interpreter!r}")
 
