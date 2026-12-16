@@ -342,6 +342,50 @@ if (!skipKernelPatchDownloads) {
         "downloadKptools",
         "downloadCompatKpatch",
     )
+    if (apatchAbi == "armeabi-v7a") {
+        // Do not package ARM64 payloads or an ARM32 smoke artifact as if it
+        // were a working root patcher. The kpimg preset and both native
+        // executables must positively identify as ARMv7 before APK assembly.
+        tasks.register("verifyArm32KernelPatchPayloads") {
+            dependsOn("downloadKpimg", "downloadKptools", "downloadCompatKpatch")
+            doLast {
+                val kpimgFile = File("${project.projectDir}/src/main/assets/kpimg")
+                require(kpimgFile.isFile && kpimgFile.length() >= 64L) {
+                    "Missing or truncated ARM32 kpimg payload: ${kpimgFile.absolutePath}"
+                }
+                val kpimg = kpimgFile.readBytes()
+                require(String(kpimg, 0, 6, Charsets.US_ASCII) == "KP1158") {
+                    "KernelPatch preset magic is missing from kpimg"
+                }
+                val archFlags = kpimg[16].toInt() and 0x0c
+                require(archFlags == 0x08) {
+                    "kpimg must carry CONFIG_FLAG_ARM32 only (found arch flags 0x${archFlags.toString(16)})"
+                }
+
+                fun requireArm32Elf(file: File) {
+                    require(file.isFile && file.length() >= 20L) {
+                        "Missing or truncated ARM32 native payload: ${file.absolutePath}"
+                    }
+                    val elf = file.readBytes()
+                    val valid = elf[0] == 0x7f.toByte() &&
+                        elf[1] == 'E'.code.toByte() &&
+                        elf[2] == 'L'.code.toByte() &&
+                        elf[3] == 'F'.code.toByte() &&
+                        elf[4] == 1.toByte() && // ELFCLASS32
+                        elf[5] == 1.toByte() && // little-endian
+                        (elf[18].toInt() and 0xff) == 40 && // EM_ARM
+                        elf[19] == 0.toByte()
+                    require(valid) {
+                        "Expected a little-endian ELF32 ARM executable: ${file.absolutePath}"
+                    }
+                }
+
+                requireArm32Elf(File("${project.projectDir}/libs/armeabi-v7a/libkptools.so"))
+                requireArm32Elf(File("${project.projectDir}/libs/armeabi-v7a/libkpatch.so"))
+            }
+        }
+        tasks.getByName("preBuild").dependsOn("verifyArm32KernelPatchPayloads")
+    }
     // KernelPatch currently publishes Jailbreak KOs for ARM64 only.
     if (apatchAbi == "arm64-v8a") {
         tasks.getByName("preBuild").dependsOn("downloadJailbreakKo")
