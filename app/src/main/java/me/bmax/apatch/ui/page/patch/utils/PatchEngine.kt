@@ -47,10 +47,16 @@ class PatchEngine(
     suspend fun prepareEnv() = withContext(Dispatchers.IO) {
         // Validate every ABI-specific dependency before touching the existing
         // patch workspace or migrating the user's boot image.
-        val execs = listOf("libkptools.so", "libbusybox.so", "libkpatch.so", "libbootctl.so")
+        // kptools and BusyBox are required for every patch operation.
+        // bootctl is only needed by the optional next-slot installation mode;
+        // the legacy kpatch CLI is not invoked by the current APatch scripts.
+        val requiredExecs = listOf("libkptools.so", "libbusybox.so")
+        val optionalExecs = listOf("libbootctl.so")
         val info = apApp.applicationInfo
         val nativeLibDir = File(info.nativeLibraryDir)
-        val missingExecutables = execs.filterNot { File(nativeLibDir, it).isFile }
+        val missingExecutables = requiredExecs.filterNot { File(nativeLibDir, it).isFile }
+        val availableExecutables = (requiredExecs + optionalExecs)
+            .filter { File(nativeLibDir, it).isFile }
         if (missingExecutables.isNotEmpty()) {
             val message = buildString {
                 append("Boot image patching is unavailable for this build. Missing native tools: ")
@@ -66,7 +72,7 @@ class PatchEngine(
             throw IOException(message)
         }
 
-        val libs = execs.map { File(nativeLibDir, it) }
+        val libs = availableExecutables.map { File(nativeLibDir, it) }
 
         migrateOriImage()
         patchDir.deleteRecursively()
@@ -545,6 +551,12 @@ class PatchEngine(
             APApplication.markNeedReboot()
         } else if (mode == PatchMode.INSTALL_TO_NEXT_SLOT) {
             logs.add("- Connecting boot hal...")
+            val bootctlFile = File(patchDir, "bootctl")
+            if (!bootctlFile.isFile) {
+                logs.add("[X] This build does not include bootctl for the device ABI; next-slot installation is unavailable.")
+                onError("bootctl is missing for this Android userspace ABI.")
+                return@withContext
+            }
             val bootctlStatus = shell.newJob().add("cd $patchDir", "chmod 0777 $patchDir/bootctl", "./bootctl hal-info").to(logs, logs).exec()
             if (!bootctlStatus.isSuccess) {
                 logs.add("[X] Failed to connect to boot hal, you may need switch slot manually")
