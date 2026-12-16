@@ -41,14 +41,11 @@ val apdRustTarget: String = when (apatchAbi) {
 // This opt-out is only for app/JNI smoke builds while ARM32 payloads are ported.
 val skipKernelPatchDownloads: Boolean =
     providers.gradleProperty("apatchSkipKernelPatchDownloads").map(String::toBoolean).orElse(false).get()
-// The Android userspace ABI selects executable/JNI tools. The kernel ABI
-// selects kpimg independently: e.g. an ARM32 APK can patch an ARM64 kernel.
-val kernelPatchAbi: String = providers.gradleProperty("kernelPatchAbi")
-    .orElse("arm64-v8a").get()
-require(kernelPatchAbi == "arm64-v8a" || kernelPatchAbi == "armeabi-v7a") {
-    "Unsupported KernelPatch payload ABI: $kernelPatchAbi"
-}
-val kernelPayloadAssetSuffix: String = if (kernelPatchAbi == "armeabi-v7a") "-arm32" else ""
+// This port intentionally supports ARM64 kernels only. The Android
+// userspace ABI selects the executable/JNI tools, while kpimg remains the
+// ARM64 kernel payload for both ARM32 and ARM64 APatch APKs.
+val kernelPatchAbi: String = "arm64-v8a"
+val kernelPayloadAssetSuffix: String = ""
 val userspaceToolAssetSuffix: String = if (apatchAbi == "armeabi-v7a") "-arm32" else ""
 val compatKpatchVersion: String = if (apatchAbi == "armeabi-v7a") kernelPatchVersion else "0.10.7"
 
@@ -58,7 +55,7 @@ val compatKpatchVersion: String = if (apatchAbi == "armeabi-v7a") kernelPatchVer
  */
 tasks.register("verifyAbiSelectionConfiguration") {
     doLast {
-        val expectedKernelSuffix = if (kernelPatchAbi == "armeabi-v7a") "-arm32" else ""
+        val expectedKernelSuffix = ""
         val expectedToolSuffix = if (apatchAbi == "armeabi-v7a") "-arm32" else ""
         check(kernelPayloadAssetSuffix == expectedKernelSuffix) {
             "Kernel payload suffix is coupled to the wrong ABI"
@@ -69,7 +66,9 @@ tasks.register("verifyAbiSelectionConfiguration") {
         check(apdRustTarget == if (apatchAbi == "armeabi-v7a") "armv7-linux-androideabi" else "aarch64-linux-android") {
             "APD target does not match Android userspace ABI"
         }
-        check(kernelPatchAbi in setOf("arm64-v8a", "armeabi-v7a"))
+        check(kernelPatchAbi == "arm64-v8a") {
+            "This APatch port targets ARM64 kernels only"
+        }
         println("userspaceAbi=$apatchAbi")
         println("kernelPayloadAbi=$kernelPatchAbi")
         println("userspaceToolSuffix=$userspaceToolAssetSuffix")
@@ -387,10 +386,10 @@ if (!skipKernelPatchDownloads) {
             require(String(kpimg, 0, 6, Charsets.US_ASCII) == "KP1158") {
                 "KernelPatch preset magic is missing from kpimg"
             }
-            // CONFIG_FLAG_ARM32 is bit 3; ARM64 is represented by neither
-            // CONFIG_FLAG_ARM32 nor CONFIG_FLAG_X86_64 (bit 2).
+            // ARM64 is represented by neither CONFIG_FLAG_ARM32 nor
+            // CONFIG_FLAG_X86_64 (bit 2). This build never packages ARM32 kpimg.
             val archFlags = kpimg[16].toInt() and 0x0c
-            val expectedFlags = if (kernelPatchAbi == "armeabi-v7a") 0x08 else 0x00
+            val expectedFlags = 0x00
             require(archFlags == expectedFlags) {
                 "kpimg architecture mismatch: expected $kernelPatchAbi (flags 0x${expectedFlags.toString(16)}), found 0x${archFlags.toString(16)}"
             }
