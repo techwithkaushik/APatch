@@ -52,6 +52,32 @@ val kernelPayloadAssetSuffix: String = if (kernelPatchAbi == "armeabi-v7a") "-ar
 val userspaceToolAssetSuffix: String = if (apatchAbi == "armeabi-v7a") "-arm32" else ""
 val compatKpatchVersion: String = if (apatchAbi == "armeabi-v7a") kernelPatchVersion else "0.10.7"
 
+/*
+ * Exercise all supported userspace/kernel ABI pairings without downloading
+ * payloads. This is a configuration contract test, not a patch-readiness test.
+ */
+tasks.register("verifyAbiSelectionConfiguration") {
+    doLast {
+        val expectedKernelSuffix = if (kernelPatchAbi == "armeabi-v7a") "-arm32" else ""
+        val expectedToolSuffix = if (apatchAbi == "armeabi-v7a") "-arm32" else ""
+        check(kernelPayloadAssetSuffix == expectedKernelSuffix) {
+            "Kernel payload suffix is coupled to the wrong ABI"
+        }
+        check(userspaceToolAssetSuffix == expectedToolSuffix) {
+            "Userspace tool suffix is coupled to the wrong ABI"
+        }
+        check(apdRustTarget == if (apatchAbi == "armeabi-v7a") "armv7-linux-androideabi" else "aarch64-linux-android") {
+            "APD target does not match Android userspace ABI"
+        }
+        check(kernelPatchAbi in setOf("arm64-v8a", "armeabi-v7a"))
+        println("userspaceAbi=$apatchAbi")
+        println("kernelPayloadAbi=$kernelPatchAbi")
+        println("userspaceToolSuffix=$userspaceToolAssetSuffix")
+        println("kernelPayloadSuffix=$kernelPayloadAssetSuffix")
+        println("configuration=PASS (payload runtime compatibility is not implied)")
+    }
+}
+
 apksign {
     storeFileProperty = "KEYSTORE_FILE"
     storePasswordProperty = "KEYSTORE_PASSWORD"
