@@ -157,5 +157,24 @@ esac
         self.assertFalse((self.work / "new-boot.img").exists())
 
 
+    def test_empty_original_backup_is_rejected_without_touching_target(self):
+        original_target = b"still-patched-target"
+        (self.work / "boot.img").write_bytes(original_target)
+        (self.work / "ori.img").write_bytes(b"")
+        (self.work / "kernel").write_bytes(b"patched-kernel")
+        shutil.copy2(ASSETS / "boot_unpatch.sh", self.work / "boot_unpatch.sh")
+
+        result = self.run_unpatch("boot.img", extra_env={"KPTOOLS_PATCHED": "true"})
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("backup is empty", result.stdout)
+        self.assertEqual((self.work / "boot.img").read_bytes(), original_target)
+
+    def test_manager_stages_persistent_original_backup_for_unpatcher(self):
+        engine = (ROOT / "app/src/main/java/me/bmax/apatch/ui/page/patch/utils/PatchEngine.kt").read_text()
+        self.assertIn('"cp /data/adb/ap/ori.img ori.img"', engine)
+        self.assertNotIn('"cp /data/adb/ap/ori.img new-boot.img"', engine)
+
+
 if __name__ == "__main__":
     unittest.main()
