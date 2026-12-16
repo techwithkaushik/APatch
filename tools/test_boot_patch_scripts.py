@@ -23,10 +23,10 @@ class BootPatchScriptTests(unittest.TestCase):
             self.work / "kptools",
             """#!/bin/sh
 set -eu
-printf '%s\\n' "$*" >> "$KPTOOLS_LOG"
+printf '%s\n' "$*" >> "$KPTOOLS_LOG"
 case "$1" in
   unpack)
-    printf 'arm64-kernel\\n' > kernel
+    printf 'arm64-kernel\n' > kernel
     ;;
   detect-arch)
     echo arm64
@@ -35,7 +35,7 @@ case "$1" in
     echo arm64
     ;;
   repack)
-    printf 'repacked\\n' > new-boot.img
+    printf 'repacked\n' > new-boot.img
     ;;
   -i)
     case "$*" in
@@ -51,13 +51,13 @@ case "$1" in
     esac
     ;;
   -p)
-    printf 'patched-arm64-kernel\\n' > kernel
+    printf 'patched-arm64-kernel\n' > kernel
     ;;
   -u)
     if [ "${KPTOOLS_UNPATCH_FAIL:-0}" != 0 ]; then
       exit "$KPTOOLS_UNPATCH_FAIL"
     fi
-    printf 'unpatched-arm64-kernel\\n' > "$5"
+    printf 'unpatched-arm64-kernel\n' > "$5"
     ;;
   *) echo "unexpected kptools invocation: $*" >&2; exit 90 ;;
 esac
