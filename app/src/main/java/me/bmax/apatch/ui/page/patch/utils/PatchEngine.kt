@@ -68,7 +68,7 @@ class PatchEngine(
             throw IOException(message)
         }
         if ("kpimg" !in (apApp.assets.list("") ?: emptyArray())) {
-            val message = "Boot image patching is unavailable: the KernelPatch kpimg payload is missing for this ABI."
+            val message = "Boot image patching is unavailable: the required ARM64 KernelPatch payload is missing."
             onError(message)
             throw IOException(message)
         }
@@ -522,7 +522,7 @@ class PatchEngine(
 
     suspend fun doPatch(state: PatchUiState, mode: PatchMode, useKey: Boolean) = withContext(Dispatchers.IO) {
         if (mode == PatchMode.INSTALL_TO_NEXT_SLOT && !File(patchDir, "bootctl").isFile) {
-            onError("Next-slot installation is unavailable: this ARM32 build does not include a compatible bootctl binary. Use patch-only or normal install mode.")
+            onError("Next-slot installation is unavailable because this build has no compatible bootctl binary. Use patch-only or normal install mode.")
             return@withContext
         }
         if (state.kimgInfo.banner.isEmpty()) {
