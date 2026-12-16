@@ -29,8 +29,13 @@ echo "****************************"
 
 SUPERKEY="$1"
 BOOTIMAGE=$2
-FLASH_TO_DEVICE=$3
-shift 2
+FLASH_TO_DEVICE=false
+if [ "$3" = "true" ] || [ "$3" = "false" ]; then
+  FLASH_TO_DEVICE=$3
+  shift 3
+else
+  shift 2
+fi
 
 [ -z "$SUPERKEY" ] && { >&2 echo "- SuperKey empty!"; exit 1; }
 [ -e "$BOOTIMAGE" ] || { >&2 echo "- $BOOTIMAGE does not exist!"; exit 1; }
@@ -84,11 +89,12 @@ mv kernel kernel.ori
 
 echo "- Patching kernel"
 
-KPT_ARGS=""
-[ "$SUPERKEY" != "su" ] && KPT_ARGS="-S $SUPERKEY"
-
 set -x
-./kptools -p -i kernel.ori $KPT_ARGS -k kpimg -o kernel "$@"
+if [ "$SUPERKEY" = "su" ]; then
+  ./kptools -p -i kernel.ori -k kpimg -o kernel "$@"
+else
+  ./kptools -p -i kernel.ori -S "$SUPERKEY" -k kpimg -o kernel "$@"
+fi
 patch_rc=$?
 set +x
 
