@@ -425,9 +425,11 @@ class PatchEngine(
 
     // Move the ori.img backup to /data/adb/ap, where doUnpatch reads it.
     private fun migrateOriImage() {
-        runCatching {
+        try {
             val dstDir = SuFile("$dataDir/adb/ap/")
-            if (!dstDir.exists()) dstDir.mkdirs()
+            if (!dstDir.exists() && !dstDir.mkdirs() && !dstDir.isDirectory) {
+                throw IOException("Cannot create persistent APatch backup directory: ${dstDir.path}")
+            }
 
             val sources = mutableListOf(patchDir.getChildFile("ori.img"))
             // Legacy locations: older versions left backups in per-user dirs.
@@ -439,34 +441,45 @@ class PatchEngine(
             // Never replace an already preserved original with a legacy copy.
             if (dst.isFile && dst.length() > 0L) {
                 Log.i(TAG, "preserving existing original boot backup at ${dst.path}")
-                return@runCatching
+                return
             }
 
             for (src in sources) {
                 if (!src.isFile || src.length() <= 0L) continue
+                val sourceLength = src.length()
                 val tmp = SuFile(dstDir, "ori.img.migrate.tmp")
-                runCatching { tmp.delete() }
-                src.newInputStream().use { input ->
-                    tmp.newOutputStream(false).use { output -> input.copyTo(output) }
+                if (tmp.exists() && !tmp.delete()) {
+                    throw IOException("Cannot remove stale backup migration file: ${tmp.path}")
                 }
-                if (!tmp.isFile || tmp.length() != src.length()) {
+                try {
+                    src.newInputStream().use { input ->
+                        tmp.newOutputStream(false).use { output -> input.copyTo(output) }
+                    }
+                    if (!tmp.isFile || tmp.length() != sourceLength) {
+                        throw IOException("Original boot backup migration was incomplete: ${src.path}")
+                    }
+                    if (dst.exists() && !dst.delete()) {
+                        throw IOException("Cannot replace empty original boot backup: ${dst.path}")
+                    }
+                    if (!tmp.renameTo(dst)) {
+                        throw IOException("Cannot commit migrated original boot backup: ${dst.path}")
+                    }
+                    if (!dst.isFile || dst.length() != sourceLength) {
+                        throw IOException("Committed original boot backup failed verification: ${dst.path}")
+                    }
+                    if (!src.delete()) {
+                        Log.w(TAG, "persistent backup is safe, but legacy source could not be removed: ${src.path}")
+                    }
+                    Log.i(TAG, "migrated ori.img from ${src.path} to ${dst.path}")
+                    return
+                } catch (e: Exception) {
                     runCatching { tmp.delete() }
-                    throw IOException("Original boot backup migration was incomplete: ${src.path}")
+                    throw e
                 }
-                if (dst.exists() && !dst.delete()) {
-                    runCatching { tmp.delete() }
-                    throw IOException("Cannot replace empty original boot backup: ${dst.path}")
-                }
-                if (!tmp.renameTo(dst)) {
-                    runCatching { tmp.delete() }
-                    throw IOException("Cannot commit migrated original boot backup: ${dst.path}")
-                }
-                src.delete()
-                Log.i(TAG, "migrated ori.img from ${src.path} to ${dst.path}")
-                break
             }
-        }.onFailure {
-            Log.e(TAG, "migrate ori.img failed", it)
+        } catch (e: Exception) {
+            Log.e(TAG, "migrate ori.img failed", e)
+            throw IOException("Cannot safely preserve the original boot image backup", e)
         }
     }
 
