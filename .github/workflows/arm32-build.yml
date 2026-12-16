@@ -64,9 +64,27 @@ jobs:
           workspaces: apd
           cache-targets: false
 
-      - name: Build ARM32 debug APK
+      - name: Verify userspace/kernel ABI selection matrix
         run: |
-          ./gradlew --no-daemon -PapatchAbi=armeabi-v7a -PapatchSkipKernelPatchDownloads=true clean assembleDebug
+          set -euo pipefail
+          for userspace in armeabi-v7a arm64-v8a; do
+            for kernel in armeabi-v7a arm64-v8a; do
+              echo "=== userspace=$userspace kernel=$kernel ==="
+              ./gradlew --no-daemon \
+                -PapatchAbi="$userspace" \
+                -PkernelPatchAbi="$kernel" \
+                -PapatchSkipKernelPatchDownloads=true \
+                verifyAbiSelectionConfiguration
+            done
+          done
+
+      - name: Build ARM32 debug APK (ARM64 kernel payload configuration)
+        run: |
+          ./gradlew --no-daemon \
+            -PapatchAbi=armeabi-v7a \
+            -PkernelPatchAbi=arm64-v8a \
+            -PapatchSkipKernelPatchDownloads=true \
+            clean assembleDebug
 
       - name: Verify APK ABI contents
         shell: bash
