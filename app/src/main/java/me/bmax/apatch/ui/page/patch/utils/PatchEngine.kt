@@ -47,10 +47,11 @@ class PatchEngine(
     suspend fun prepareEnv() = withContext(Dispatchers.IO) {
         // Validate every ABI-specific dependency before touching the existing
         // patch workspace or migrating the user's boot image.
-        // kptools and BusyBox are required for every patch operation.
-        // bootctl is only needed by the optional next-slot installation mode;
-        // the legacy kpatch CLI is not invoked by the current APatch scripts.
-        val requiredExecs = listOf("libkptools.so", "libbusybox.so")
+        // kptools is the only bundled executable required by the current
+        // patch scripts. They run under Android's system shell; BusyBox and
+        // the legacy kpatch CLI are not invoked by this flow.
+        // bootctl is only needed by optional next-slot installation.
+        val requiredExecs = listOf("libkptools.so")
         val optionalExecs = listOf("libbootctl.so")
         val info = apApp.applicationInfo
         val nativeLibDir = File(info.nativeLibraryDir)
@@ -107,14 +108,14 @@ class PatchEngine(
         }
         // Execute the packaged tools on-device before exposing patch actions.
         // This catches wrong ELF ABI, linker failures, and unusable kpimg early.
-        val busyboxProbe = shellForResult(
+        val shellProbe = shellForResult(
             shell,
             "cd $patchDir",
-            "./busybox sh -c 'echo APATCH_BUSYBOX_READY'"
+            "sh -c 'echo APATCH_SYSTEM_SHELL_READY'"
         )
-        if (!busyboxProbe.isSuccess || busyboxProbe.out.none { it.trim() == "APATCH_BUSYBOX_READY" }) {
-            val detail = busyboxProbe.err.joinToString("\n").ifBlank { "BusyBox ash probe failed" }
-            val message = "ARM32 BusyBox could not execute on this device: $detail"
+        if (!shellProbe.isSuccess || shellProbe.out.none { it.trim() == "APATCH_SYSTEM_SHELL_READY" }) {
+            val detail = shellProbe.err.joinToString("\n").ifBlank { "Android system shell probe failed" }
+            val message = "Android system shell is unavailable for boot image patching: $detail"
             onError(message)
             throw IOException(message)
         }
