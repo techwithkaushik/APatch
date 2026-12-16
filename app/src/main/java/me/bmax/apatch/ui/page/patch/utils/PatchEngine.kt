@@ -494,7 +494,7 @@ class PatchEngine(
                 return
             }
 
-            val sources = mutableListOf<SuFile>()
+            val sources = mutableListOf(patchSource)
             if (patchSource.isFile && patchSource.length() > 0L) sources.add(patchSource)
             val privateSource = SuFile(privateOriBackup.absolutePath)
             if (privateSource.isFile && privateSource.length() > 0L) sources.add(privateSource)
@@ -540,11 +540,8 @@ class PatchEngine(
                 if (!dst.isFile || dst.length() != sourceLength) {
                     throw IOException("Committed original boot backup failed verification: ${dst.path}")
                 }
-                if (!source.path.equals(privateOriBackup.absolutePath, ignoreCase = false) &&
-                    source.path != patchSource.path && !source.delete()
-                ) {
-                    Log.w(TAG, "persistent backup is safe, but legacy source could not be removed: ${source.path}")
-                }
+                // Keep the source until the destination has been verified. The
+                // app-private backup is intentionally retained as an extra fallback.
                 Log.i(TAG, "migrated ori.img from ${source.path} to ${dst.path}")
             } catch (e: Exception) {
                 runCatching { tmp.delete() }
