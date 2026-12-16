@@ -77,6 +77,14 @@ jobs:
       - name: Test ARM32 APK validator
         run: python3 -m unittest discover -s tools -p 'test_apatch_arm32_apk_check.py' -v
 
+      - name: Validate Android patch script syntax
+        shell: bash
+        run: |
+          set -euo pipefail
+          for script in boot_patch.sh boot_unpatch.sh boot_extract.sh util_functions.sh; do
+            sh -n "app/src/main/assets/$script"
+          done
+
       - name: Build ARM64 KernelPatch payload for ARM32 userspace target
         shell: bash
         run: |
