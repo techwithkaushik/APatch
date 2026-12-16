@@ -192,6 +192,9 @@ esac
         self.assertIn('if (dst.isFile && dst.length() > 0L)', migration)
         self.assertIn('"ori.img.migrate.tmp"', migration)
         self.assertIn('tmp.length() != src.length()', migration)
+        self.assertIn('throw IOException("Cannot safely preserve the original boot image backup", e)', migration)
+        self.assertNotIn('}.onFailure {', migration)
+        self.assertIn('if (!dst.isFile || dst.length() != sourceLength)', migration)
 
 
 if __name__ == "__main__":
