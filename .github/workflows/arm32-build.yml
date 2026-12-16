@@ -7,6 +7,7 @@ on:
       - '.github/workflows/arm32-build.yml'
       - 'app/**'
       - 'apd/**'
+      - 'tools/**'
       - 'build.gradle.kts'
       - 'settings.gradle.kts'
       - 'gradle/**'
@@ -71,6 +72,9 @@ jobs:
           ref: arm32-port
           path: KernelPatch
           fetch-depth: 1
+
+      - name: Test ARM32 APK validator
+        run: python3 -m unittest discover -s tools -p 'test_apatch_arm32_apk_check.py' -v
 
       - name: Build ARM64 KernelPatch payload for ARM32 userspace target
         shell: bash
@@ -227,6 +231,7 @@ jobs:
             "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" -h "app/libs/armeabi-v7a/$lib" | grep -q 'ARM'
           done
           echo "Verified ARM32 userspace tools with ARM64 kpimg: $APK"
+          python3 tools/apatch_arm32_apk_check.py --kernel-abi arm64-v8a "$APK"
 
       - name: Upload ARM32 experimental APK
         uses: actions/upload-artifact@v7
