@@ -128,14 +128,14 @@ jobs:
           tar -xjf /tmp/busybox.tar.bz2 --strip-components=1 -C /tmp/busybox-src
           cd /tmp/busybox-src
           CC="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/armv7a-linux-androideabi26-clang"
-          make CC="$CC" HOSTCC=cc defconfig
+          make ARCH=arm CC="$CC" HOSTCC=cc defconfig
           # APatch scripts run under BusyBox ash and use applets without PATH dependence.
           sed -i 's/^# CONFIG_FEATURE_SH_STANDALONE is not set$/CONFIG_FEATURE_SH_STANDALONE=y/' .config
           sed -i 's/^# CONFIG_FEATURE_PREFER_APPLETS is not set$/CONFIG_FEATURE_PREFER_APPLETS=y/' .config
           grep -q '^CONFIG_ASH=y$' .config
           grep -q '^CONFIG_FEATURE_SH_STANDALONE=y$' .config
           grep -q '^CONFIG_FEATURE_PREFER_APPLETS=y$' .config
-          make CC="$CC" HOSTCC=cc -j2
+          make ARCH=arm CC="$CC" HOSTCC=cc -j2
           test -x busybox
           mkdir -p "$GITHUB_WORKSPACE/app/libs/armeabi-v7a"
           install -m 0755 busybox "$GITHUB_WORKSPACE/app/libs/armeabi-v7a/libbusybox.so"
