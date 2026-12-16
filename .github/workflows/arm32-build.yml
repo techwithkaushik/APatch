@@ -85,6 +85,9 @@ jobs:
             sh -n "app/src/main/assets/$script"
           done
 
+      - name: Test Android boot patch shell flow on host
+        run: python3 -m unittest tools.test_boot_patch_scripts -v
+
       - name: Build ARM64 KernelPatch payload for ARM32 userspace target
         shell: bash
         run: |
