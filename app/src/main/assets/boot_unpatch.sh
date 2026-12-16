@@ -14,64 +14,75 @@ echo "****************************"
 
 BOOTIMAGE=$1
 
-[ -e "$BOOTIMAGE" ] || { echo "- $BOOTIMAGE does not exist!"; exit 1; }
+[ -n "$BOOTIMAGE" ] && [ -e "$BOOTIMAGE" ] || { echo "- Target boot image is missing: ${BOOTIMAGE:-<empty>}"; exit 1; }
 
 echo "- Target image: $BOOTIMAGE"
 
-  # Check for dependencies
-
-command -v ./kptools >/dev/null 2>&1 || { echo "- Command kptools not found!"; exit 1; }
+command -v ./kptools >/dev/null 2>&1 || { >&2 echo "- Command kptools not found!"; exit 1; }
 
 if [ ! -f kernel ]; then
-echo "- Unpacking boot image"
-
-set -x
-./kptools unpack "$BOOTIMAGE" "$@"
-patch_rc=$?
-if [ $patch_rc -ne 0 ]; then
-    >&2 echo "- Unpack error: $patch_rc"
-    exit $patch_rc
+  echo "- Unpacking boot image"
+  set -x
+  ./kptools unpack "$BOOTIMAGE" "$@"
+  unpack_rc=$?
+  set +x
+  if [ "$unpack_rc" -ne 0 ]; then
+    >&2 echo "- Unpack error: $unpack_rc"
+    exit "$unpack_rc"
   fi
 fi
 
-if [ ! $(./kptools -i kernel -l | grep patched=false) ]; then
-	echo "- kernel has been patched "
-  if [ -f "new-boot.img" ]; then
-    echo "- found backup boot.img ,use it for recovery"
-  else
-    mv kernel kernel.ori
-    echo "- Unpatching kernel"
-    ./kptools -u --image kernel.ori --out kernel "$@"
-    if [ $? -ne 0 ]; then
-      >&2 echo "- Unpatch error: $?"
-      exit $?
-    fi
-    echo "- Repacking boot image"
-    ./kptools repack "$BOOTIMAGE"
-    if [ $? -ne 0 ]; then
-      >&2 echo "- Repack error: $?"
-      exit $?
-    fi
-  fi
+PATCH_INFO=$(./kptools -i kernel -l)
+list_rc=$?
+if [ "$list_rc" -ne 0 ]; then
+  >&2 echo "- Failed to inspect kernel patch metadata: $list_rc"
+  exit "$list_rc"
+fi
 
-else
-  echo "- no need unpatch"
+if printf '%s\n' "$PATCH_INFO" | grep -q 'patched=false'; then
+  echo "- No KernelPatch payload found; nothing to unpatch"
   exit 0
 fi
 
-
-
+echo "- kernel has been patched"
 if [ -f "new-boot.img" ]; then
-  echo "- Flashing boot image"
-  flash_image new-boot.img "$BOOTIMAGE"
+  echo "- Found original backup boot image; using it for recovery"
+else
+  mv kernel kernel.ori || {
+    >&2 echo "- Cannot preserve the patched kernel before unpatching"
+    exit 1
+  }
+  echo "- Unpatching kernel"
+  ./kptools -u --image kernel.ori --out kernel "$@"
+  unpatch_rc=$?
+  if [ "$unpatch_rc" -ne 0 ]; then
+    >&2 echo "- Unpatch error: $unpatch_rc"
+    exit "$unpatch_rc"
+  fi
 
-  if [ $? -ne 0 ]; then
-    >&2 echo "- Flash error: $?"
-    exit $?
+  echo "- Repacking boot image"
+  ./kptools repack "$BOOTIMAGE"
+  repack_rc=$?
+  if [ "$repack_rc" -ne 0 ]; then
+    >&2 echo "- Repack error: $repack_rc"
+    exit "$repack_rc"
   fi
 fi
 
-echo "- Flash successful"
+if [ -f "new-boot.img" ]; then
+  echo "- Restoring boot image"
+  flash_image new-boot.img "$BOOTIMAGE"
+  flash_rc=$?
+  case "$flash_rc" in
+    0) ;;
+    1) >&2 echo "- Restore failed: image exceeds target partition size"; exit 1 ;;
+    2) >&2 echo "- Restore failed: target partition is read-only"; exit 1 ;;
+    *) >&2 echo "- Restore failed: $flash_rc"; exit "$flash_rc" ;;
+  esac
+else
+  >&2 echo "- Restore output new-boot.img was not created"
+  exit 1
+fi
 
-# Reset any error code
-true
+echo "- Boot image restore successful"
+exit 0
