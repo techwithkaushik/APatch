@@ -538,7 +538,7 @@ class PatchEngine(
         val logs = streamShellOutput(onLog)
         logs.add("****************************")
 
-        var patchCommand = mutableListOf("sh -c \"$0\" \"$@\"")
+        var patchCommand = mutableListOf("sh boot_patch.sh \"$0\" \"$@\"")
         var isKpOld = false
         val superkeyToUse = if (useKey && state.superkey.isNotEmpty()) state.superkey else "su"
 
