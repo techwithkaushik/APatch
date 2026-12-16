@@ -161,13 +161,14 @@ jobs:
       # KernelPatch userspace tools. The packaged kpimg remains ARM64, so this
       # APK manages and patches ARM64 boot images on 32-bit Android userspace.
       - name: Build ARM32 manager
+        if: ${{ github.ref == 'refs/heads/arm32-port' || github.ref_type == 'tag' }}
         run: |
           set -euo pipefail
           ./gradlew -PapatchAbi=armeabi-v7a clean assembleDebug assembleRelease
 
       - name: Sign ARM32 Release APK (v2 only)
         id: sign_arm32_app
-        if: ${{ env.SIGNING_KEY != '' }}
+        if: ${{ (github.ref == 'refs/heads/arm32-port' || github.ref_type == 'tag') && env.SIGNING_KEY != '' }}
         continue-on-error: true
         env:
           SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
@@ -183,7 +184,7 @@ jobs:
 
       - name: Sign ARM32 Debug APK (v2 only)
         id: sign_arm32_debug_app
-        if: ${{ env.SIGNING_KEY != '' }}
+        if: ${{ (github.ref == 'refs/heads/arm32-port' || github.ref_type == 'tag') && env.SIGNING_KEY != '' }}
         continue-on-error: true
         env:
           SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
@@ -198,6 +199,7 @@ jobs:
           echo "signedDebugFile=$SIGNED" >> "$GITHUB_OUTPUT"
 
       - name: Upload ARM32 manager APKs
+        if: ${{ github.ref == 'refs/heads/arm32-port' || github.ref_type == 'tag' }}
         uses: actions/upload-artifact@v7
         with:
           name: APatch-ARM32-Android
