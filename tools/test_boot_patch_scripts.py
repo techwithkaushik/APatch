@@ -136,7 +136,7 @@ esac
         result = self.run_unpatch("boot.img", extra_env={"KPTOOLS_PATCHED": "true"})
 
         self.assertEqual(result.returncode, 0, result.stdout)
-        self.assertEqual((self.work / "boot.img").read_bytes(), b"repacked\\n")
+        self.assertEqual((self.work / "boot.img").read_bytes(), b"repacked\n")
         calls = self.log.read_text().splitlines()
         self.assertTrue(any(line.startswith("-u --image kernel.ori --out kernel") for line in calls))
         self.assertTrue(any(line.startswith("repack boot.img") for line in calls))
