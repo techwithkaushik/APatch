@@ -75,16 +75,7 @@ class PatchEngine(
 
         val libs = availableExecutables.map { File(nativeLibDir, it) }
 
-        // Preserve the original image outside the temporary workspace before
-        // attempting the canonical /data/adb/ap migration. Patch-only mode may
-        // run before root storage is available; its private backup must survive.
-        runCatching { preserveOriImagePrivately() }
-        try {
-            migrateOriImage()
-        } catch (e: Exception) {
-            if (!privateOriBackup.let { it.isFile && it.length() > 0L }) throw e
-            Log.w(TAG, "canonical backup migration deferred; private original backup retained", e)
-        }
+        migrateOriImage()
         patchDir.deleteRecursively()
         patchDir.mkdirs()
 
@@ -433,123 +424,29 @@ class PatchEngine(
         }
     }
 
-    // Durable app-private copy used when patch-only mode has no writable
-    // /data/adb/ap yet. This is app-owned storage, not the temporary workspace.
-    private val privateOriBackup: File
-        get() = File(apApp.filesDir, "backup/ori.img")
-
-    private fun preserveOriImagePrivately() {
-        val existing = privateOriBackup
-        if (existing.isFile && existing.length() > 0L) return
-
-        val source = patchDir.getChildFile("ori.img")
-        if (!source.isFile || source.length() <= 0L) {
-            throw IOException("No valid original boot image is available to preserve")
-        }
-
-        val parent = existing.parentFile
-            ?: throw IOException("Cannot resolve private backup directory")
-        if (!parent.exists() && !parent.mkdirs() && !parent.isDirectory) {
-            throw IOException("Cannot create private original backup directory")
-        }
-
-        val expectedLength = source.length()
-        val tmp = File(parent, "ori.img.tmp")
-        if (tmp.exists() && !tmp.delete()) {
-            throw IOException("Cannot remove stale private backup temporary file")
-        }
-        try {
-            source.newInputStream().use { input ->
-                tmp.outputStream().use { output -> input.copyTo(output) }
-            }
-            if (!tmp.isFile || tmp.length() != expectedLength) {
-                throw IOException("Private original boot backup failed size verification")
-            }
-            if (!tmp.renameTo(existing)) {
-                throw IOException("Cannot commit private original boot backup")
-            }
-            if (!existing.isFile || existing.length() != expectedLength) {
-                throw IOException("Committed private original boot backup failed verification")
-            }
-            Log.i(TAG, "preserved original boot image in app-private backup storage")
-        } catch (e: Exception) {
-            runCatching { tmp.delete() }
-            throw e
-        }
-    }
-
-    // Move the original image to /data/adb/ap, where doUnpatch reads it.
-    // A verified app-private copy is retained as a recovery fallback.
+    // Move the ori.img backup to /data/adb/ap, where doUnpatch reads it.
     private fun migrateOriImage() {
-        try {
-            val patchSource = patchDir.getChildFile("ori.img")
-            if (patchSource.isFile && patchSource.length() > 0L) {
-                preserveOriImagePrivately()
-            }
-
+        runCatching {
             val dstDir = SuFile("$dataDir/adb/ap/")
-            val dst = SuFile(dstDir, "ori.img")
-            if (dst.isFile && dst.length() > 0L) {
-                Log.i(TAG, "preserving existing original boot backup at ${dst.path}")
-                return
+            if (!dstDir.exists()) dstDir.mkdirs()
+
+            val sources = mutableListOf(patchDir.getChildFile("ori.img"))
+            // Legacy locations: older versions left backups in per-user dirs.
+            SuFile("$dataDir/user").listFiles()?.forEach { userDir ->
+                sources.add(SuFile(userDir, "me.bmax.apatch/patch/ori.img"))
             }
 
-            val sources = mutableListOf(patchSource)
-            if (!patchSource.isFile || patchSource.length() <= 0L) sources.remove(patchSource)
-            val privateSource = SuFile(privateOriBackup.absolutePath)
-            if (privateSource.isFile && privateSource.length() > 0L) sources.add(privateSource)
-
-            val legacyUsers = SuFile("$dataDir/user")
-            if (legacyUsers.isDirectory) {
-                legacyUsers.listFiles()?.forEach { userDir ->
-                    val legacy = SuFile(userDir, "me.bmax.apatch/patch/ori.img")
-                    if (legacy.isFile && legacy.length() > 0L) sources.add(legacy)
+            for (src in sources) {
+                if (!src.exists()) continue
+                val dst = SuFile(dstDir, "ori.img")
+                src.newInputStream().use { input ->
+                    dst.newOutputStream(false).use { output -> input.copyTo(output) }
                 }
+                src.delete()
+                Log.i(TAG, "migrated ori.img from ${src.path} to ${dst.path}")
             }
-
-            val source = sources.firstOrNull()
-            if (source == null) {
-                if (dst.exists()) {
-                    throw IOException("Persistent original boot backup exists but is empty: ${dst.path}")
-                }
-                Log.i(TAG, "no original boot backup exists yet; migration skipped")
-                return
-            }
-            val sourceLength = source.length()
-            if (!dstDir.exists() && !dstDir.mkdirs() && !dstDir.isDirectory) {
-                throw IOException("Cannot create persistent APatch backup directory: ${dstDir.path}")
-            }
-
-            val tmp = SuFile(dstDir, "ori.img.migrate.tmp")
-            if (tmp.exists() && !tmp.delete()) {
-                throw IOException("Cannot remove stale backup migration file: ${tmp.path}")
-            }
-            try {
-                source.newInputStream().use { input ->
-                    tmp.newOutputStream(false).use { output -> input.copyTo(output) }
-                }
-                if (!tmp.isFile || tmp.length() != sourceLength) {
-                    throw IOException("Original boot backup migration was incomplete: ${source.path}")
-                }
-                if (dst.exists() && !dst.delete()) {
-                    throw IOException("Cannot replace empty original boot backup: ${dst.path}")
-                }
-                if (!tmp.renameTo(dst)) {
-                    throw IOException("Cannot commit migrated original boot backup: ${dst.path}")
-                }
-                if (!dst.isFile || dst.length() != sourceLength) {
-                    throw IOException("Committed original boot backup failed verification: ${dst.path}")
-                }
-                // Keep the source until the destination has been verified. The
-                // app-private backup is intentionally retained as an extra fallback.
-                Log.i(TAG, "migrated ori.img from ${source.path} to ${dst.path}")
-            } catch (e: Exception) {
-                runCatching { tmp.delete() }
-                throw e
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "migrateOriImage failed", e)
-            throw IOException("Cannot safely preserve the original boot image backup: ${e.message}", e)
+        }.onFailure {
+            Log.e(TAG, "migrate ori.img failed", it)
         }
     }
 
@@ -565,15 +462,9 @@ class PatchEngine(
             onLog(line)
         }
         val result = shell.newJob().add(
-            // Stop immediately on any failed staging or unpatch command. Cleanup is
-            // deliberately unreachable unless boot_unpatch.sh exits successfully.
-            "set -e",
-            "export ASH_STANDALONE=1",
-            "cd $patchDir",
-            "test -s /data/adb/ap/ori.img",
-            "cp /data/adb/ap/ori.img ori.img",
-            "test -s ori.img",
-            "sh ./boot_unpatch.sh $bootDev",
+            "export ASH_STANDALONE=1", "cd $patchDir",
+            "cp /data/adb/ap/ori.img new-boot.img",
+            "./busybox sh ./boot_unpatch.sh $bootDev",
             "rm -f ${APApplication.APD_PATH}",
             "rm -rf ${APApplication.APATCH_FOLDER}"
         ).to(logs, stderr).exec()
@@ -679,17 +570,8 @@ class PatchEngine(
             return@withContext
         }
 
-        // Keep a verified app-private copy before attempting the root-owned
-        // canonical backup. PATCH_ONLY must still export new-boot.img when the
-        // device has no writable /data/adb/ap; the private copy survives cleanup.
-        preserveOriImagePrivately()
-        try {
-            migrateOriImage()
-        } catch (e: Exception) {
-            if (mode != PatchMode.PATCH_ONLY) throw e
-            onLog("- Warning: /data/adb/ap is not writable; original boot backup retained in app-private storage.")
-            Log.w(TAG, "deferred canonical backup migration for patch-only output", e)
-        }
+        // Persist the ori.img backup before the patch dir can be wiped later.
+        migrateOriImage()
 
         if (mode == PatchMode.PATCH_AND_INSTALL) {
             logs.add("- Reboot to finish the installation...")
