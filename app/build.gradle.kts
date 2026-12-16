@@ -382,6 +382,8 @@ if (!skipKernelPatchDownloads) {
 
                 requireArm32Elf(File("${project.projectDir}/libs/armeabi-v7a/libkptools.so"))
                 requireArm32Elf(File("${project.projectDir}/libs/armeabi-v7a/libkpatch.so"))
+                requireArm32Elf(File("${project.projectDir}/libs/armeabi-v7a/libbusybox.so"))
+                requireArm32Elf(File("${project.projectDir}/libs/armeabi-v7a/libbootctl.so"))
             }
         }
         tasks.getByName("preBuild").dependsOn("verifyArm32KernelPatchPayloads")
