@@ -89,9 +89,7 @@ jobs:
 
       - name: Sign Release (v2 only)
         id: sign_app
-        if: ${{ env.SIGNING_KEYSTORE != '' }}
         env:
-          SIGNING_KEYSTORE: ${{ secrets.SIGNING_KEYSTORE }}
           BUILD_TOOLS_VERSION: ${{ env.BUILD_TOOL_VERSION }}
           KEYSTORE_FILE: ${{ steps.keystore.outputs.filePath }}
           KEY_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
@@ -106,9 +104,7 @@ jobs:
 
       - name: Sign Debug APK (v2 only)
         id: sign_debug_app
-        if: ${{ env.SIGNING_KEYSTORE != '' }}
         env:
-          SIGNING_KEYSTORE: ${{ secrets.SIGNING_KEYSTORE }}
           BUILD_TOOLS_VERSION: ${{ env.BUILD_TOOL_VERSION }}
           KEYSTORE_FILE: ${{ steps.keystore.outputs.filePath }}
           KEY_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
@@ -129,8 +125,6 @@ jobs:
 
       - name: Upload build artifact1
         env:
-          SIGNING_KEYSTORE: ${{ secrets.SIGNING_KEYSTORE }}
-        if: ${{ env.SIGNING_KEYSTORE != '' }}
         uses: actions/upload-artifact@v7
         with:
           name: APatch-Release
@@ -139,8 +133,6 @@ jobs:
 
       - name: Upload build artifact2
         env:
-          SIGNING_KEYSTORE: ${{ secrets.SIGNING_KEYSTORE }}
-        if: ${{ env.SIGNING_KEYSTORE != '' }}
         uses: actions/upload-artifact@v7
         with:
           name: APatch-Debug
@@ -171,9 +163,8 @@ jobs:
 
       - name: Sign ARM32 Release APK (v2 only)
         id: sign_arm32_app
-        if: ${{ (github.ref == 'refs/heads/arm32-port' || github.ref_type == 'tag') && env.SIGNING_KEYSTORE != '' }}
+        if: ${{ github.ref == 'refs/heads/arm32-port' || github.ref_type == 'tag' }}
         env:
-          SIGNING_KEYSTORE: ${{ secrets.SIGNING_KEYSTORE }}
           BUILD_TOOLS_VERSION: ${{ env.BUILD_TOOL_VERSION }}
           KEYSTORE_FILE: ${{ steps.keystore.outputs.filePath }}
           KEY_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
@@ -185,9 +176,8 @@ jobs:
 
       - name: Sign ARM32 Debug APK (v2 only)
         id: sign_arm32_debug_app
-        if: ${{ (github.ref == 'refs/heads/arm32-port' || github.ref_type == 'tag') && env.SIGNING_KEYSTORE != '' }}
+        if: ${{ github.ref == 'refs/heads/arm32-port' || github.ref_type == 'tag' }}
         env:
-          SIGNING_KEYSTORE: ${{ secrets.SIGNING_KEYSTORE }}
           BUILD_TOOLS_VERSION: ${{ env.BUILD_TOOL_VERSION }}
           KEYSTORE_FILE: ${{ steps.keystore.outputs.filePath }}
           KEY_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
@@ -203,8 +193,8 @@ jobs:
         with:
           name: APatch-ARM32-Android
           path: |
-            ${{ steps.sign_arm32_app.outputs.signedReleaseFile || 'app/build/outputs/apk/release/*.apk' }}
-            ${{ steps.sign_arm32_debug_app.outputs.signedDebugFile || 'app/build/outputs/apk/debug/*.apk' }}
+            ${{ steps.sign_arm32_app.outputs.signedReleaseFile }}
+            ${{ steps.sign_arm32_debug_app.outputs.signedDebugFile }}
           if-no-files-found: error
 
       - name: Post to channel
@@ -230,7 +220,6 @@ jobs:
 
       - name: Release apk
         env:
-          SIGNING_KEYSTORE: ${{ secrets.SIGNING_KEYSTORE }}
         if: ${{ env.SIGNING_KEYSTORE != '' && github.ref_type == 'tag' }}
         uses: ncipollo/release-action@v1
         with:
