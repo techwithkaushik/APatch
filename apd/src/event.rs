@@ -95,9 +95,10 @@ pub fn on_post_data_fs(superkey: Option<String>) -> Result<()> {
         fs::set_permissions(defs::APATCH_LOG_FOLDER, permissions)
             .expect("Failed to set permissions");
     }
+    // Rotate only captured log streams. The post-fs-data trace is a
+    // boot checkpoint and must remain available even if a later stage fails.
     let command_string = format!(
-        "rm -rf {}*.old.log; for file in {}*; do mv \"$file\" \"$file.old.log\"; done",
-        defs::APATCH_LOG_FOLDER,
+        "rm -f {0}*.old.log; for file in {0}logcat.log {0}dmesg.log; do [ -f \"$file\" ] && mv \"$file\" \"$file.old.log\"; done",
         defs::APATCH_LOG_FOLDER
     );
     let mut args = vec!["-c", &command_string];
@@ -282,34 +283,63 @@ pub fn on_services(superkey: Option<String>) -> Result<()> {
     Ok(())
 }
 
-fn run_uid_monitor() {
+fn boot_completed_checkpoint(stage: &str) {
+    let result = (|| -> std::io::Result<()> {
+        fs::create_dir_all(defs::APATCH_LOG_FOLDER)?;
+        let path = Path::new(defs::APATCH_LOG_FOLDER).join("boot-completed.trace");
+        let mut file = OpenOptions::new().create(true).append(true).open(path)?;
+        writeln!(file, "{stage}")?;
+        file.sync_data()?;
+        Ok(())
+    })();
+    if let Err(e) = result {
+        warn!("boot-completed checkpoint '{stage}' could not be persisted: {e}");
+    }
+}
+
+fn run_uid_monitor() -> Result<()> {
     info!("Trigger run_uid_monitor!");
 
-    let mut command = &mut Command::new("/data/adb/apd");
-    {
-        command = command.process_group(0);
-        command = unsafe {
-            command.pre_exec(|| {
-                // ignore the error?
-                switch_cgroups();
-                Ok(())
-            })
-        };
+    let mut command = Command::new("/data/adb/apd");
+    command.process_group(0);
+    unsafe {
+        command.pre_exec(|| {
+            switch_cgroups();
+            Ok(())
+        });
     }
-    command = command.arg("uid-listener");
-
+    command.arg("uid-listener");
     command
         .spawn()
-        .map(|_| ())
-        .expect("[run_uid_monitor] Failed to run uid monitor");
+        .context("[run_uid_monitor] Failed to spawn uid listener")?;
+    Ok(())
+}
+
+fn refresh_package_permissions() {
+    // Do the first refresh in the boot-completed process, before detaching
+    // the long-running watcher. This guarantees a one-shot restore even if
+    // spawning the listener later fails.
+    let mutex = Arc::new(Mutex::new(()));
+    refresh_ap_package_list(c"su", &mutex);
+    report_kernel(None, "uid_listener", "initial-package-list-loaded");
 }
 
 pub fn on_boot_completed(superkey: Option<String>) -> Result<()> {
     info!("on_boot_completed triggered!");
+    boot_completed_checkpoint("entered boot-completed");
 
     run_stage("boot-completed", superkey, false);
+    boot_completed_checkpoint("boot-completed scripts finished");
 
-    run_uid_monitor();
+    refresh_package_permissions();
+    boot_completed_checkpoint("persisted package permissions replayed");
+
+    if let Err(e) = run_uid_monitor() {
+        boot_completed_checkpoint("uid listener spawn failed");
+        warn!("Failed to start uid listener: {e:#}");
+        return Err(e);
+    }
+    boot_completed_checkpoint("uid listener spawned");
     Ok(())
 }
 
@@ -358,14 +388,9 @@ pub fn start_uid_listener() -> Result<()> {
 
     watcher.watch(dir.as_ref(), RecursiveMode::NonRecursive)?;
 
-    // KernelPatch keeps the live SuperUser allow-list in kernel memory. It is
-    // empty after a real reboot, so replay persisted package_config once the
-    // package-list watcher is ready. Without this initial sync, permissions
-    // appear disabled in Manager until packages.list changes again.
-    let skey = c"su";
-    refresh_ap_package_list(skey, &mutex);
-    report_kernel(None, "uid_listener", "initial-package-list-loaded");
-
+    // The initial package-config replay runs synchronously in
+    // on_boot_completed before this watcher is spawned. Here we only process
+    // subsequent PackageManager changes.
     let mut debounce = false;
     while let Ok(delayed) = rx.recv() {
         if delayed {
@@ -428,7 +453,8 @@ pub fn soft_reboot(superkey: Option<String>) -> Result<()> {
     // A real boot fires boot-completed once the framework is up; do the same.
     wait_boot_completed(Duration::from_secs(120));
     run_stage("boot-completed", superkey, false);
-    run_uid_monitor();
+    refresh_package_permissions();
+    run_uid_monitor()?;
 
     Ok(())
 }
