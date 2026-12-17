@@ -159,6 +159,48 @@ jobs:
           set -euo pipefail
           ./gradlew -PapatchAbi=armeabi-v7a clean assembleDebug assembleRelease
 
+      - name: Verify all ARM32 native libraries
+        if: ${{ github.ref == 'refs/heads/arm32-port' || github.ref_type == 'tag' }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import glob
+          import struct
+          import zipfile
+
+          required = [
+              "libandroidx.graphics.path.so",
+              "libapd.so",
+              "libapjni.so",
+              "libbootctl.so",
+              "libbusybox.so",
+              "libkpatch.so",
+              "libkptools.so",
+          ]
+          for variant in ("debug", "release"):
+              candidates = glob.glob(f"app/build/outputs/apk/{variant}/*.apk")
+              if len(candidates) != 1:
+                  raise SystemExit(f"{variant}: expected exactly one APK, found {candidates}")
+              apk = candidates[0]
+              with zipfile.ZipFile(apk) as archive:
+                  names = set(archive.namelist())
+                  for name in required:
+                      path = f"lib/armeabi-v7a/{name}"
+                      if path not in names:
+                          raise SystemExit(f"{variant}: missing {path}")
+                      data = archive.read(path)
+                      if len(data) < 20 or data[:4] != b"\\x7fELF":
+                          raise SystemExit(f"{variant}: {name} is not ELF")
+                      elf_class, data_encoding = data[4], data[5]
+                      machine = struct.unpack_from("<H", data, 18)[0]
+                      if (elf_class, data_encoding, machine) != (1, 1, 40):
+                          raise SystemExit(
+                              f"{variant}: {name} has wrong ELF ABI "
+                              f"(class={elf_class}, data={data_encoding}, machine={machine})"
+                          )
+                      print(f"OK {variant}: {name} is ELF32/ARM")
+          PY
+
       - name: Sign ARM32 Release APK (v2 only)
         id: sign_arm32_app
         if: ${{ github.ref == 'refs/heads/arm32-port' || github.ref_type == 'tag' }}
