@@ -17,8 +17,13 @@ static inline long hash_key(const char *key)
 
 #define SUPERCALL_HELLO_ECHO "hello1158"
 
-// #define __NR_supercall __NR3264_truncate // 45
+// KernelPatch reuses truncate as the supercall entry point. The ARM64
+// native ABI uses __NR_truncate=45, while AArch32 compat uses __NR_truncate=92.
+#if defined(__arm__) && !defined(__aarch64__)
+#define __NR_supercall 92
+#else
 #define __NR_supercall 45
+#endif
 
 #define SUPERCALL_HELLO 0x1000
 #define SUPERCALL_KLOG 0x1004
