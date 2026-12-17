@@ -70,29 +70,75 @@ pub fn handle_updated_modules() -> Result<()> {
             return Ok(());
         }
 
-        if let Some(name) = updated_module.file_name() {
-            let module_dir = modules_root.join(name);
-            let mut disabled = false;
-            let mut removed = false;
+        let Some(name) = updated_module.file_name() else {
+            return Ok(());
+        };
+        let module_dir = modules_root.join(name);
+        let module_id = name.to_string_lossy();
+        let backup_dir = modules_root.join(format!(".{module_id}.apatch-backup"));
+
+        // Recover an interrupted previous swap. If the new module is already
+        // in place, the backup is stale; otherwise restore the old module
+        // before trying the staged update again.
+        if backup_dir.exists() {
             if module_dir.exists() {
-                // If the old module is disabled, we need to also disable the new one
-                disabled = module_dir.join(defs::DISABLE_FILE_NAME).exists();
-                removed = module_dir.join(defs::REMOVE_FILE_NAME).exists();
-                remove_dir_all(&module_dir)?;
-            }
-            std::fs::rename(updated_module, &module_dir)?;
-            if removed {
-                let path = module_dir.join(defs::REMOVE_FILE_NAME);
-                if let Err(e) = ensure_file_exists(&path) {
-                    warn!("Failed to create {}: {e}", path.display());
-                }
-            } else if disabled {
-                let path = module_dir.join(defs::DISABLE_FILE_NAME);
-                if let Err(e) = ensure_file_exists(&path) {
-                    warn!("Failed to create {}: {e}", path.display());
-                }
+                remove_dir_all(&backup_dir).with_context(|| {
+                    format!("Failed to remove stale module backup {}", backup_dir.display())
+                })?;
+            } else {
+                std::fs::rename(&backup_dir, &module_dir).with_context(|| {
+                    format!("Failed to restore module backup {}", backup_dir.display())
+                })?;
             }
         }
+
+        let mut disabled = false;
+        let mut removed = false;
+        if module_dir.exists() {
+            disabled = module_dir.join(defs::DISABLE_FILE_NAME).exists();
+            removed = module_dir.join(defs::REMOVE_FILE_NAME).exists();
+        }
+
+        // Preserve old state on the staged directory before swapping. If a
+        // marker cannot be written, leave the active module untouched.
+        if removed {
+            ensure_file_exists(updated_module.join(defs::REMOVE_FILE_NAME))
+                .context("Failed to preserve pending module removal")?;
+        } else if disabled {
+            ensure_file_exists(updated_module.join(defs::DISABLE_FILE_NAME))
+                .context("Failed to preserve disabled module state")?;
+        }
+
+        // Move the active module aside first. If promoting the staged module
+        // fails, restore the original directory instead of losing the module.
+        if module_dir.exists() {
+            std::fs::rename(&module_dir, &backup_dir).with_context(|| {
+                format!("Failed to stage old module {}", module_dir.display())
+            })?;
+        }
+
+        if let Err(error) = std::fs::rename(updated_module, &module_dir) {
+            if backup_dir.exists() {
+                if let Err(restore_error) = std::fs::rename(&backup_dir, &module_dir) {
+                    return Err(anyhow!(
+                        "Failed to promote staged module {}: {}; also failed to restore old module: {}",
+                        module_id,
+                        error,
+                        restore_error
+                    ));
+                }
+            }
+            return Err(error).with_context(|| {
+                format!("Failed to promote staged module {}", module_id)
+            });
+        }
+
+        if backup_dir.exists() {
+            remove_dir_all(&backup_dir).with_context(|| {
+                format!("Failed to remove old module backup {}", backup_dir.display())
+            })?;
+        }
+        info!("Applied staged module: {}", module_dir.display());
         Ok(())
     })?;
     Ok(())
