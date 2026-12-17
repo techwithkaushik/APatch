@@ -165,11 +165,15 @@ class SuperUserViewModel(
 
     fun toggleExclude(app: AppInfo, excluded: Boolean) {
         viewModelScope.launch(Dispatchers.IO) {
-            val nativeOk = if (excluded) {
-                suRepo.revokeSu(app.uid) == 0L && suRepo.setUidExclude(app.uid, 1) == 0
-            } else {
-                suRepo.setUidExclude(app.uid, 0) == 0
-            }
+            // Excluding a package must also work when it has never been
+            // granted root. revokeSu() returns -ENOENT for such UIDs, so
+            // chaining it with && used to skip setUidExclude() entirely.
+            val revokeOk = !excluded || app.config.allow == 0 ||
+                    suRepo.revokeSu(app.uid) == 0L
+            val nativeOk = revokeOk && suRepo.setUidExclude(
+                app.uid,
+                if (excluded) 1 else 0
+            ) == 0
             if (!nativeOk) {
                 Log.e("SuperUserVM", "toggleExclude (excluded=$excluded) failed for uid ${app.uid}")
                 return@launch
