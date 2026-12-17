@@ -219,8 +219,7 @@ jobs:
           fi
 
       - name: Release apk
-        env:
-        if: ${{ env.SIGNING_KEYSTORE != '' && github.ref_type == 'tag' }}
+        if: ${{ github.ref_type == 'tag' }}
         uses: ncipollo/release-action@v1
         with:
           token: ${{ github.token }}
