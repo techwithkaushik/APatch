@@ -357,6 +357,7 @@ pub fn load_system_prop() -> Result<()> {
 }
 
 pub fn prune_modules() -> Result<()> {
+    let mut remove_errors = Vec::new();
     foreach_module(ModuleType::All, |module| {
         fs::remove_file(module.join(defs::UPDATE_FILE_NAME)).ok();
         if !module.join(defs::REMOVE_FILE_NAME).exists() {
@@ -395,13 +396,22 @@ pub fn prune_modules() -> Result<()> {
             warn!("Failed to clear configs for {module_id}: {e}");
         }
 
-        // Finally remove the module directory
+        // Finally remove the module directory. Collect failures so one
+        // protected file does not prevent other marked modules from being
+        // removed, but report an error to the caller instead of claiming
+        // that pruning completed successfully.
         if let Err(e) = remove_dir_all(module) {
-            warn!("Failed to remove {}: {e}", module.display());
+            let message = format!("{}: {e}", module.display());
+            warn!("Failed to remove module: {message}");
+            remove_errors.push(message);
         }
 
         Ok(())
     })?;
+
+    if !remove_errors.is_empty() {
+        bail!("Failed to remove module(s): {}", remove_errors.join("; "));
+    }
 
     // clean up metamodule record if none remain
     let has_remaining = std::fs::read_dir(defs::MODULE_DIR)?
