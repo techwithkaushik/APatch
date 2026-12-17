@@ -291,6 +291,89 @@ registerDownloadTask(
     project = project
 )
 
+// Use the same Magisk-maintained ARM32 BusyBox and bootctl payloads as
+// upstream APatch. Both archives contain per-ABI binaries; never reuse ARM64
+// executables in the ARM32 APK.
+val arm32BusyboxUrl = "https://github.com/topjohnwu/magisk-files/releases/download/files/busybox-1.36.1.1.zip"
+val arm32BusyboxSha256 = "b4d0551feabaf314e53c79316c980e8f66432e9fb91a69dbbf10a93564b40951"
+val arm32BootctlUrl = "https://github.com/topjohnwu/magisk-files/releases/download/files/bootctl-android-14.0.0_r1.zip"
+val arm32BootctlSha256 = "2cf515aeb17259e88393a1322671ebab1968925864bc04ae57dad54e53ccf15b"
+
+fun sha256(file: File): String {
+    val digest = java.security.MessageDigest.getInstance("SHA-256")
+    file.inputStream().use { input ->
+        val buffer = ByteArray(64 * 1024)
+        while (true) {
+            val count = input.read(buffer)
+            if (count < 0) break
+            digest.update(buffer, 0, count)
+        }
+    }
+    return digest.digest().joinToString("") { "%02x".format(it) }
+}
+
+tasks.register("downloadArm32SupportLibraries") {
+    onlyIf { apatchAbi == "armeabi-v7a" }
+    doLast {
+        val archiveDir = layout.buildDirectory.dir("arm32-support").get().asFile
+        archiveDir.mkdirs()
+
+        fun verifiedArchive(name: String, url: String, expectedSha256: String): File {
+            val archive = File(archiveDir, name)
+            if (!archive.isFile || sha256(archive) != expectedSha256) {
+                archive.delete()
+                downloadFileRetry(url, archive)
+            }
+            val actualSha256 = sha256(archive)
+            require(actualSha256 == expectedSha256) {
+                "$name checksum mismatch: expected $expectedSha256, got $actualSha256"
+            }
+            return archive
+        }
+
+        val abiDir = File(project.projectDir, "libs/$apatchAbi")
+        abiDir.mkdirs()
+
+        fun extractAbiBinary(archive: File, entryName: String, outputName: String) {
+            java.util.zip.ZipFile(archive).use { zip ->
+                val entry = zip.getEntry("$apatchAbi/$entryName")
+                    ?: error("Missing $apatchAbi/$entryName in ${archive.name}")
+                require(!entry.isDirectory && entry.size > 0L) {
+                    "Invalid archive entry: ${entry.name}"
+                }
+                val output = File(abiDir, outputName)
+                zip.getInputStream(entry).use { input ->
+                    output.outputStream().use { out -> input.copyTo(out) }
+                }
+                output.setExecutable(true, false)
+                val bytes = output.inputStream().use { it.readNBytes(20) }
+                val validElf32Arm = bytes.size == 20 &&
+                    bytes[0] == 0x7f.toByte() &&
+                    bytes[1] == 'E'.code.toByte() &&
+                    bytes[2] == 'L'.code.toByte() &&
+                    bytes[3] == 'F'.code.toByte() &&
+                    bytes[4] == 1.toByte() &&
+                    bytes[5] == 1.toByte() &&
+                    (bytes[18].toInt() and 0xff) == 40 &&
+                    bytes[19] == 0.toByte()
+                require(validElf32Arm) {
+                    "$outputName is not a little-endian ELF32 ARM executable"
+                }
+                println("Verified ARM32 payload: ${output.absolutePath} (${output.length()} bytes)")
+            }
+        }
+
+        val busyboxArchive = verifiedArchive(
+            "busybox-1.36.1.1.zip", arm32BusyboxUrl, arm32BusyboxSha256
+        )
+        val bootctlArchive = verifiedArchive(
+            "bootctl-android-14.0.0_r1.zip", arm32BootctlUrl, arm32BootctlSha256
+        )
+        extractAbiBinary(busyboxArchive, "libbusybox.so", "libbusybox.so")
+        extractAbiBinary(bootctlArchive, "libbootctl.so", "libbootctl.so")
+    }
+}
+
 // KernelPatch 0.14.0 publishes the compatibility CLI only for ARM32.
 // The ARM64 Manager does not consume this legacy fallback.
 if (apatchAbi == "armeabi-v7a") {
@@ -345,7 +428,7 @@ tasks.getByName("preBuild").dependsOn("mergeScripts")
 if (!skipKernelPatchDownloads) {
     val kernelPatchDownloadTasks = mutableListOf("downloadKpimg", "downloadKptools")
     if (apatchAbi == "armeabi-v7a") {
-        kernelPatchDownloadTasks += "downloadCompatKpatch"
+        kernelPatchDownloadTasks += listOf("downloadCompatKpatch", "downloadArm32SupportLibraries")
     }
     tasks.getByName("preBuild").dependsOn(kernelPatchDownloadTasks)
     tasks.register("verifySelectedKernelPatchPayloads") {
@@ -392,9 +475,12 @@ if (!skipKernelPatchDownloads) {
             requireElf(File(nativeDir, "libkptools.so"), apatchAbi)
             if (apatchAbi == "armeabi-v7a") {
                 requireElf(File(nativeDir, "libkpatch.so"), apatchAbi)
+                requireElf(File(nativeDir, "libbusybox.so"), apatchAbi)
+                requireElf(File(nativeDir, "libbootctl.so"), apatchAbi)
+            } else {
+                File(nativeDir, "libbootctl.so").takeIf { it.isFile }
+                    ?.let { requireElf(it, apatchAbi) }
             }
-            File(nativeDir, "libbootctl.so").takeIf { it.isFile }
-                ?.let { requireElf(it, apatchAbi) }
         }
     }
     tasks.getByName("preBuild").dependsOn("verifySelectedKernelPatchPayloads")
