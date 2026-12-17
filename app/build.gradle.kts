@@ -291,6 +291,16 @@ registerDownloadTask(
     project = project
 )
 
+// Preserve the upstream KernelPatch compatibility CLI fallback. The fork
+// publishes a matching ARM32 executable; never package the ARM64 binary in
+// an armeabi-v7a APK.
+registerDownloadTask(
+    taskName = "downloadCompatKpatch",
+    srcUrl = "$kernelPatchReleaseBaseUrl/$kernelPatchVersion/kpatch-android$userspaceToolAssetSuffix",
+    destPath = "${project.projectDir}/libs/$apatchAbi/libkpatch.so",
+    project = project
+)
+
 // Jailbreak mode: download KernelPatch ko for every supported kernel KMI and
 // package them into the APK assets so the app can load the matching one.
 val jailbreakKmis = listOf(
@@ -335,6 +345,7 @@ if (!skipKernelPatchDownloads) {
     tasks.getByName("preBuild").dependsOn(
         "downloadKpimg",
         "downloadKptools",
+        "downloadCompatKpatch",
     )
     tasks.register("verifySelectedKernelPatchPayloads") {
         dependsOn("downloadKpimg", "downloadKptools")
@@ -378,6 +389,7 @@ if (!skipKernelPatchDownloads) {
             // bootctl is only required for inactive-slot installation. Normal
             // patching must remain buildable on devices without a boot-control HAL.
             requireElf(File(nativeDir, "libkptools.so"), apatchAbi)
+            requireElf(File(nativeDir, "libkpatch.so"), apatchAbi)
             File(nativeDir, "libbootctl.so").takeIf { it.isFile }
                 ?.let { requireElf(it, apatchAbi) }
         }
