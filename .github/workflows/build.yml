@@ -156,7 +156,7 @@ jobs:
               "libkptools.so",
           ]
           for variant in ("debug", "release"):
-              candidates = glob.glob(f"app/build/outputs/apk/{variant}/*.apk")
+              candidates = [p for p in glob.glob(f"app/build/outputs/apk/{variant}/*.apk") if not p.endswith("-signed.apk")]
               if len(candidates) != 1:
                   raise SystemExit(f"{variant}: expected exactly one APK, found {candidates}")
               apk = candidates[0]
