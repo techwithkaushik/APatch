@@ -518,37 +518,48 @@ pub fn install_module(zip: &str) -> Result<()> {
 }
 
 pub fn _uninstall_module(id: &str, update_dir: &str) -> Result<()> {
-    let dir = Path::new(update_dir);
-    ensure!(dir.exists(), "No module installed");
+    let id_re = regex_lite::Regex::new(r"^[a-zA-Z][a-zA-Z0-9._-]+$")?;
+    ensure!(id_re.is_match(id), "Invalid module id: {id}");
 
-    // iterate the modules_update dir, find the module to be removed
-    let dir = fs::read_dir(dir)?;
-    for entry in dir.flatten() {
-        let path = entry.path();
+    let dir = Path::new(update_dir);
+    ensure!(dir.is_dir(), "No module installed");
+
+    let mut found = false;
+    for entry in fs::read_dir(dir)? {
+        let path = entry?.path();
         let module_prop = path.join("module.prop");
-        if !module_prop.exists() {
+        if !module_prop.is_file() {
             continue;
         }
-        let content = fs::read(module_prop)?;
+        let content = fs::read(&module_prop)?;
         let module_id = parse_properties(&content).remove("id").unwrap_or_default();
-        if module_id.eq(id) {
-            let remove_file = path.join(defs::REMOVE_FILE_NAME);
-            fs::File::create(remove_file).with_context(|| "Failed to create remove file.")?;
+        if module_id == id {
+            ensure_file_exists(path.join(defs::REMOVE_FILE_NAME))
+                .with_context(|| format!("Failed to mark module {id} for removal"))?;
+            found = true;
             break;
         }
     }
+    ensure!(found, "Module not found: {id}");
 
-    // santity check
-    let target_module_path = format!("{update_dir}/{id}");
-    let target_module = Path::new(&target_module_path);
-    if target_module.exists() {
-        let remove_file = target_module.join(defs::REMOVE_FILE_NAME);
-        if !remove_file.exists() {
-            fs::File::create(remove_file).with_context(|| "Failed to create remove file.")?;
+    // If a replacement ZIP is already staged, carry the remove request into
+    // that staged copy as well. Otherwise handle_updated_modules() could
+    // replace the old directory and silently lose the pending removal.
+    if update_dir != defs::MODULE_UPDATE_DIR {
+        let staged = Path::new(defs::MODULE_UPDATE_DIR).join(id);
+        if staged.join("module.prop").is_file() {
+            let content = fs::read(staged.join("module.prop"))?;
+            let staged_id = parse_properties(&content).remove("id").unwrap_or_default();
+            if staged_id == id {
+                ensure_file_exists(staged.join(defs::REMOVE_FILE_NAME))
+                    .with_context(|| format!("Failed to mark staged module {id} for removal"))?;
+            }
         }
     }
 
-    let _ = mark_module_state(id, defs::REMOVE_FILE_NAME, true);
+    // Propagate marker errors instead of reporting a successful uninstall
+    // when the filesystem operation actually failed.
+    mark_module_state(id, defs::REMOVE_FILE_NAME, true)?;
     Ok(())
 }
 pub fn uninstall_module(id: &str) -> Result<()> {
@@ -558,30 +569,23 @@ pub fn uninstall_module(id: &str) -> Result<()> {
 }
 
 pub fn _undo_uninstall_module(id: &str, update_dir: &str) -> Result<()> {
-    let dir = Path::new(update_dir);
-    ensure!(dir.exists(), "No module installed");
+    let id_re = regex_lite::Regex::new(r"^[a-zA-Z][a-zA-Z0-9._-]+$")?;
+    ensure!(id_re.is_match(id), "Invalid module id: {id}");
 
     let mut found = false;
-    for entry in fs::read_dir(dir)?.flatten() {
-        let path = entry.path();
-        let module_prop = path.join("module.prop");
-        if !module_prop.exists() {
-            continue;
-        }
-
-        let content = fs::read(&module_prop)?;
-        let module_id = parse_properties(&content).remove("id").unwrap_or_default();
-        if module_id == id {
-            let remove_file = path.join(defs::REMOVE_FILE_NAME);
-            fs::remove_file(remove_file).with_context(|| "Failed to remove removefile.")?;
+    for root in [update_dir, defs::MODULE_UPDATE_DIR] {
+        let module_dir = Path::new(root).join(id);
+        let module_prop = module_dir.join("module.prop");
+        let remove_file = module_dir.join(defs::REMOVE_FILE_NAME);
+        if module_prop.is_file() && remove_file.exists() {
+            fs::remove_file(&remove_file)
+                .with_context(|| format!("Failed to clear {}", remove_file.display()))?;
             found = true;
-            break;
         }
     }
 
-    ensure!(found, "Module not found");
-
-    let _ = mark_module_state(id, defs::REMOVE_FILE_NAME, false);
+    ensure!(found, "No pending removal found for module: {id}");
+    mark_module_state(id, defs::REMOVE_FILE_NAME, false)?;
     Ok(())
 }
 pub fn undo_uninstall_module(id: &str) -> Result<()> {
