@@ -145,7 +145,10 @@ class SuperUserViewModel(
                 }
                 grantResult == 0L && (clearExcludeResult == 0 || clearExcludeResult == -2)
             } else {
-                suRepo.revokeSu(app.uid) == 0L
+                val revokeResult = suRepo.revokeSu(app.uid)
+                // An absent UID is already revoked; persist the user's deny
+                // decision instead of treating -ENOENT as an operation failure.
+                revokeResult == 0L || revokeResult == -2L
             }
             if (!nativeOk) {
                 Log.e("SuperUserVM", "toggleSu (granted=$granted) failed for uid ${app.uid}")
