@@ -57,6 +57,13 @@ jobs:
         with:
           packages: ''
 
+      - name: Restore repository signing keystore
+        id: keystore
+        uses: timheuer/base64-to-file@v2.0
+        with:
+          fileName: dev_keystore.jks
+          encodedString: ${{ secrets.SIGNING_KEYSTORE }}
+
       - name: Install toolchain
         run: |
           rustup default stable
@@ -82,17 +89,15 @@ jobs:
 
       - name: Sign Release (v2 only)
         id: sign_app
-        if: ${{ env.SIGNING_KEY != '' }}
-        continue-on-error: true
+        if: ${{ env.SIGNING_KEYSTORE != '' }}
         env:
-          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+          SIGNING_KEYSTORE: ${{ secrets.SIGNING_KEYSTORE }}
           BUILD_TOOLS_VERSION: ${{ env.BUILD_TOOL_VERSION }}
-          KEY_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          KEYSTORE_FILE: ${{ steps.keystore.outputs.filePath }}
+          KEY_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
         run: |
-          echo "$SIGNING_KEY" | base64 -d > "$RUNNER_TEMP/apatch-signing.jks"
-          export KEYSTORE_FILE="$RUNNER_TEMP/apatch-signing.jks"
           SIGNED=$(bash .github/scripts/sign_v2_only.sh app/build/outputs/apk/release | tail -n 1)
           echo "signedReleaseFile=$SIGNED" >> "$GITHUB_OUTPUT"
           echo "signedReleaseFile0=$SIGNED" >> "$GITHUB_OUTPUT"
@@ -101,17 +106,15 @@ jobs:
 
       - name: Sign Debug APK (v2 only)
         id: sign_debug_app
-        if: ${{ env.SIGNING_KEY != '' }}
-        continue-on-error: true
+        if: ${{ env.SIGNING_KEYSTORE != '' }}
         env:
-          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+          SIGNING_KEYSTORE: ${{ secrets.SIGNING_KEYSTORE }}
           BUILD_TOOLS_VERSION: ${{ env.BUILD_TOOL_VERSION }}
-          KEY_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          KEYSTORE_FILE: ${{ steps.keystore.outputs.filePath }}
+          KEY_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
         run: |
-          echo "$SIGNING_KEY" | base64 -d > "$RUNNER_TEMP/apatch-signing.jks"
-          export KEYSTORE_FILE="$RUNNER_TEMP/apatch-signing.jks"
           SIGNED=$(bash .github/scripts/sign_v2_only.sh app/build/outputs/apk/debug | tail -n 1)
           echo "signedReleaseFile=$SIGNED" >> "$GITHUB_OUTPUT"
           echo "signedReleaseFile0=$SIGNED" >> "$GITHUB_OUTPUT"
@@ -126,8 +129,8 @@ jobs:
 
       - name: Upload build artifact1
         env:
-          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
-        if: ${{ env.SIGNING_KEY != '' }}
+          SIGNING_KEYSTORE: ${{ secrets.SIGNING_KEYSTORE }}
+        if: ${{ env.SIGNING_KEYSTORE != '' }}
         uses: actions/upload-artifact@v7
         with:
           name: APatch-Release
@@ -136,8 +139,8 @@ jobs:
 
       - name: Upload build artifact2
         env:
-          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
-        if: ${{ env.SIGNING_KEY != '' }}
+          SIGNING_KEYSTORE: ${{ secrets.SIGNING_KEYSTORE }}
+        if: ${{ env.SIGNING_KEYSTORE != '' }}
         uses: actions/upload-artifact@v7
         with:
           name: APatch-Debug
@@ -168,33 +171,29 @@ jobs:
 
       - name: Sign ARM32 Release APK (v2 only)
         id: sign_arm32_app
-        if: ${{ (github.ref == 'refs/heads/arm32-port' || github.ref_type == 'tag') && env.SIGNING_KEY != '' }}
-        continue-on-error: true
+        if: ${{ (github.ref == 'refs/heads/arm32-port' || github.ref_type == 'tag') && env.SIGNING_KEYSTORE != '' }}
         env:
-          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+          SIGNING_KEYSTORE: ${{ secrets.SIGNING_KEYSTORE }}
           BUILD_TOOLS_VERSION: ${{ env.BUILD_TOOL_VERSION }}
-          KEY_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          KEYSTORE_FILE: ${{ steps.keystore.outputs.filePath }}
+          KEY_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
         run: |
-          echo "$SIGNING_KEY" | base64 -d > "$RUNNER_TEMP/apatch-signing.jks"
-          export KEYSTORE_FILE="$RUNNER_TEMP/apatch-signing.jks"
           SIGNED=$(bash .github/scripts/sign_v2_only.sh app/build/outputs/apk/release | tail -n 1)
           echo "signedReleaseFile=$SIGNED" >> "$GITHUB_OUTPUT"
 
       - name: Sign ARM32 Debug APK (v2 only)
         id: sign_arm32_debug_app
-        if: ${{ (github.ref == 'refs/heads/arm32-port' || github.ref_type == 'tag') && env.SIGNING_KEY != '' }}
-        continue-on-error: true
+        if: ${{ (github.ref == 'refs/heads/arm32-port' || github.ref_type == 'tag') && env.SIGNING_KEYSTORE != '' }}
         env:
-          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+          SIGNING_KEYSTORE: ${{ secrets.SIGNING_KEYSTORE }}
           BUILD_TOOLS_VERSION: ${{ env.BUILD_TOOL_VERSION }}
-          KEY_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          KEYSTORE_FILE: ${{ steps.keystore.outputs.filePath }}
+          KEY_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
         run: |
-          echo "$SIGNING_KEY" | base64 -d > "$RUNNER_TEMP/apatch-signing.jks"
-          export KEYSTORE_FILE="$RUNNER_TEMP/apatch-signing.jks"
           SIGNED=$(bash .github/scripts/sign_v2_only.sh app/build/outputs/apk/debug | tail -n 1)
           echo "signedDebugFile=$SIGNED" >> "$GITHUB_OUTPUT"
 
@@ -231,9 +230,8 @@ jobs:
 
       - name: Release apk
         env:
-          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
-        if: ${{ env.SIGNING_KEY != '' && github.ref_type == 'tag' }}
-        continue-on-error: true
+          SIGNING_KEYSTORE: ${{ secrets.SIGNING_KEYSTORE }}
+        if: ${{ env.SIGNING_KEYSTORE != '' && github.ref_type == 'tag' }}
         uses: ncipollo/release-action@v1
         with:
           token: ${{ github.token }}
