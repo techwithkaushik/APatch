@@ -499,9 +499,8 @@ fn _install_module(zip: &str) -> Result<()> {
     ensure_dir_exists(modules_update_dir).context("Failed to create modules_update folder")?;
     #[cfg(unix)]
     {
-        let permissions = fs::Permissions::from_mode(0o700);
-        fs::set_permissions(modules_dir, permissions)?;
-        fs::set_permissions(modules_update_dir, permissions)?;
+        fs::set_permissions(modules_dir, fs::Permissions::from_mode(0o700))?;
+        fs::set_permissions(modules_update_dir, fs::Permissions::from_mode(0o700))?;
     }
 
     if is_metamodule {
