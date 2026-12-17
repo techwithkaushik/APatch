@@ -85,7 +85,7 @@ object PkgConfig {
             HashMap()
         }
 
-    private fun writeConfigs(configs: HashMap<Int, Config>) {
+    private fun writeConfigs(configs: HashMap<Int, Config>): Boolean {
         val file = File(APApplication.PACKAGE_CONFIG_FILE)
         if (!file.parentFile?.exists()!!) file.parentFile?.mkdirs()
         // Write to a sibling temp file then rename into place: a concurrent
@@ -111,10 +111,13 @@ object PkgConfig {
                 // Don't leave a stale tmp behind to confuse the next write or
                 // a manual inspection; the original file is still intact.
                 tmp.delete()
+                return false
             }
+            return true
         } catch (e: Exception) {
             Log.e(TAG, "Failed to write package configs", e)
             tmp.delete()
+            return false
         }
     }
 
@@ -149,11 +152,11 @@ object PkgConfig {
      * reload an old allow=1 entry and silently restore a revoked grant.
      * SuRepository calls this from its IO dispatcher, so no extra thread is needed.
      */
-    fun changeConfig(config: Config) {
-        synchronized(PkgConfig.javaClass) {
+    fun changeConfig(config: Config): Boolean {
+        return synchronized(PkgConfig.javaClass) {
             if (!Natives.su()) {
                 Log.e(TAG, "su failed, abort change config")
-                return
+                return@synchronized false
             }
             withConfigLock {
                 val configs = readConfigs()
