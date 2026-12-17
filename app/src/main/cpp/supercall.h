@@ -19,8 +19,15 @@
 /// KernelPatch version is greater than or equal to 0x0a05
 static inline long ver_and_cmd(const char *key, long cmd)
 {
+#if __SIZEOF_LONG__ == 4
+    // The KernelPatch supercall dispatcher currently decodes the low 16-bit
+    // command ID. A 32-bit userspace long cannot carry the 64-bit version
+    // prefix, so keep the 0x1158 marker and command in the 32-bit argument.
+    return (long)((0x1158UL << 16) | ((unsigned long)cmd & 0xFFFFUL));
+#else
     uint32_t version_code = (MAJOR << 16) + (MINOR << 8) + PATCH;
-    return ((long)version_code << 32) | (0x1158 << 16) | (cmd & 0xFFFF);
+    return ((long)version_code << 32) | (0x1158L << 16) | (cmd & 0xFFFF);
+#endif
 }
 
 /**
