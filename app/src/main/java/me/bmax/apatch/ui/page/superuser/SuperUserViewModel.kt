@@ -157,7 +157,9 @@ class SuperUserViewModel(
                 }
             }
 
-            suRepo.changeConfig(newConfig)
+            if (!suRepo.changeConfig(newConfig)) {
+                Log.e("SuperUserVM", "Failed to persist superuser config for uid \${app.uid}")
+            }
             AppRepository.updateLocalConfig(app.uid, newConfig)
             ModuleCountsRefresher.requestRefresh()
         }
@@ -192,7 +194,9 @@ class SuperUserViewModel(
                 )
             }
 
-            suRepo.changeConfig(newConfig)
+            if (!suRepo.changeConfig(newConfig)) {
+                Log.e("SuperUserVM", "Failed to persist exclusion config for uid \${app.uid}")
+            }
             AppRepository.updateLocalConfig(app.uid, newConfig)
         }
     }
