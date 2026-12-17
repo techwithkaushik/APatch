@@ -134,8 +134,16 @@ class SuperUserViewModel(
     fun toggleSu(app: AppInfo, granted: Boolean) {
         viewModelScope.launch(Dispatchers.IO) {
             val nativeOk = if (granted) {
-                suRepo.grantSu(app.uid, 0, APApplication.MAGISK_SCONTEXT) == 0L &&
-                        suRepo.setUidExclude(app.uid, 0) == 0
+                val grantResult = suRepo.grantSu(app.uid, 0, APApplication.MAGISK_SCONTEXT)
+                // KernelPatch stores exclusions in kstorage. Removing an entry
+                // that does not exist returns -ENOENT (-2), which means the UID
+                // is already not excluded and must not block a valid root grant.
+                val clearExcludeResult = if (grantResult == 0L) {
+                    suRepo.setUidExclude(app.uid, 0)
+                } else {
+                    Int.MIN_VALUE
+                }
+                grantResult == 0L && (clearExcludeResult == 0 || clearExcludeResult == -2)
             } else {
                 suRepo.revokeSu(app.uid) == 0L
             }
@@ -167,17 +175,28 @@ class SuperUserViewModel(
 
     fun toggleExclude(app: AppInfo, excluded: Boolean) {
         viewModelScope.launch(Dispatchers.IO) {
-            // Excluding a package must also work when it has never been
-            // granted root. revokeSu() returns -ENOENT for such UIDs, so
-            // chaining it with && used to skip setUidExclude() entirely.
-            val revokeOk = !excluded || app.config.allow == 0 ||
-                    suRepo.revokeSu(app.uid) == 0L
-            val nativeOk = revokeOk && suRepo.setUidExclude(
-                app.uid,
-                if (excluded) 1 else 0
-            ) == 0
+            // Revoking a UID that is already absent and removing an exclusion
+            // that is already absent both return -ENOENT (-2) from KernelPatch.
+            // Treat these idempotent states as success so Exclude modification
+            // works for apps with no previous root/exclusion record.
+            val revokeResult = if (excluded && app.config.allow != 0) {
+                suRepo.revokeSu(app.uid)
+            } else {
+                0L
+            }
+            val revokeOk = revokeResult == 0L || revokeResult == -2L
+            val excludeResult = if (revokeOk) {
+                suRepo.setUidExclude(app.uid, if (excluded) 1 else 0)
+            } else {
+                Int.MIN_VALUE
+            }
+            val nativeOk = revokeOk &&
+                    (excludeResult == 0 || (!excluded && excludeResult == -2))
             if (!nativeOk) {
-                Log.e("SuperUserVM", "toggleExclude (excluded=$excluded) failed for uid ${app.uid}")
+                Log.e(
+                    "SuperUserVM",
+                    "toggleExclude (excluded=$excluded) failed for uid ${app.uid}: revoke=$revokeResult exclude=$excludeResult"
+                )
                 return@launch
             }
 
