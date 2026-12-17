@@ -189,7 +189,7 @@ jobs:
                       if path not in names:
                           raise SystemExit(f"{variant}: missing {path}")
                       data = archive.read(path)
-                      if len(data) < 20 or data[:4] != b"\\x7fELF":
+                      if len(data) < 20 or data[:4] != bytes([0x7f]) + b"ELF":
                           raise SystemExit(f"{variant}: {name} is not ELF")
                       elf_class, data_encoding = data[4], data[5]
                       machine = struct.unpack_from("<H", data, 18)[0]
