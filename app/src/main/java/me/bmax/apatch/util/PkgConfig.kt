@@ -11,7 +11,6 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.OutputStreamWriter
 import java.io.RandomAccessFile
-import kotlin.concurrent.thread
 
 object PkgConfig {
     private const val TAG = "PkgConfig"
@@ -142,28 +141,34 @@ object PkgConfig {
         }
     }
 
+    /**
+     * Persist a grant/revoke before returning to the caller.
+     *
+     * The previous fire-and-forget thread allowed the UI/root operation to finish
+     * while package_config was still unwritten. A quick reboot could therefore
+     * reload an old allow=1 entry and silently restore a revoked grant.
+     * SuRepository calls this from its IO dispatcher, so no extra thread is needed.
+     */
     fun changeConfig(config: Config) {
-        thread {
-            synchronized(PkgConfig.javaClass) {
-                if (!Natives.su()) {
-                    Log.e(TAG, "su failed, abort change config")
-                    return@synchronized
+        synchronized(PkgConfig.javaClass) {
+            if (!Natives.su()) {
+                Log.e(TAG, "su failed, abort change config")
+                return
+            }
+            withConfigLock {
+                val configs = readConfigs()
+                val uid = config.profile.uid
+                // Root App should not be excluded
+                if (config.allow == 1) {
+                    config.exclude = 0
                 }
-                withConfigLock {
-                    val configs = readConfigs()
-                    val uid = config.profile.uid
-                    // Root App should not be excluded
-                    if (config.allow == 1) {
-                        config.exclude = 0
-                    }
-                    if (config.allow == 0 && configs[uid] != null && config.exclude != 0) {
-                        configs.remove(uid)
-                    } else {
-                        Log.d(TAG, "change config: $config")
-                        configs[uid] = config
-                    }
-                    writeConfigs(configs)
+                if (config.allow == 0 && configs[uid] != null && config.exclude != 0) {
+                    configs.remove(uid)
+                } else {
+                    Log.d(TAG, "change config: $config")
+                    configs[uid] = config
                 }
+                writeConfigs(configs)
             }
         }
     }
