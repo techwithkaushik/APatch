@@ -358,6 +358,14 @@ pub fn start_uid_listener() -> Result<()> {
 
     watcher.watch(dir.as_ref(), RecursiveMode::NonRecursive)?;
 
+    // KernelPatch keeps the live SuperUser allow-list in kernel memory. It is
+    // empty after a real reboot, so replay persisted package_config once the
+    // package-list watcher is ready. Without this initial sync, permissions
+    // appear disabled in Manager until packages.list changes again.
+    let skey = c"su";
+    refresh_ap_package_list(skey, &mutex);
+    report_kernel(None, "uid_listener", "initial-package-list-loaded");
+
     let mut debounce = false;
     while let Ok(delayed) = rx.recv() {
         if delayed {
