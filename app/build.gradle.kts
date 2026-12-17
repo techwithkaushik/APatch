@@ -291,15 +291,16 @@ registerDownloadTask(
     project = project
 )
 
-// Preserve the upstream KernelPatch compatibility CLI fallback. The fork
-// publishes a matching ARM32 executable; never package the ARM64 binary in
-// an armeabi-v7a APK.
-registerDownloadTask(
-    taskName = "downloadCompatKpatch",
-    srcUrl = "$kernelPatchReleaseBaseUrl/$kernelPatchVersion/kpatch-android$userspaceToolAssetSuffix",
-    destPath = "${project.projectDir}/libs/$apatchAbi/libkpatch.so",
-    project = project
-)
+// KernelPatch 0.14.0 publishes the compatibility CLI only for ARM32.
+// The ARM64 Manager does not consume this legacy fallback.
+if (apatchAbi == "armeabi-v7a") {
+    registerDownloadTask(
+        taskName = "downloadCompatKpatch",
+        srcUrl = "$kernelPatchReleaseBaseUrl/$kernelPatchVersion/kpatch-android-arm32",
+        destPath = "${project.projectDir}/libs/$apatchAbi/libkpatch.so",
+        project = project
+    )
+}
 
 // Jailbreak mode: download KernelPatch ko for every supported kernel KMI and
 // package them into the APK assets so the app can load the matching one.
@@ -345,8 +346,7 @@ if (!skipKernelPatchDownloads) {
     tasks.getByName("preBuild").dependsOn(
         "downloadKpimg",
         "downloadKptools",
-        "downloadCompatKpatch",
-    )
+    ) + if (apatchAbi == "armeabi-v7a") listOf("downloadCompatKpatch") else emptyList()
     tasks.register("verifySelectedKernelPatchPayloads") {
         dependsOn("downloadKpimg", "downloadKptools")
         doLast {
@@ -389,7 +389,9 @@ if (!skipKernelPatchDownloads) {
             // bootctl is only required for inactive-slot installation. Normal
             // patching must remain buildable on devices without a boot-control HAL.
             requireElf(File(nativeDir, "libkptools.so"), apatchAbi)
-            requireElf(File(nativeDir, "libkpatch.so"), apatchAbi)
+            if (apatchAbi == "armeabi-v7a") {
+                requireElf(File(nativeDir, "libkpatch.so"), apatchAbi)
+            }
             File(nativeDir, "libbootctl.so").takeIf { it.isFile }
                 ?.let { requireElf(it, apatchAbi) }
         }
