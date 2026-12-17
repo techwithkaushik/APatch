@@ -9,6 +9,8 @@ use notify::{
 use signal_hook::{consts::signal::*, iterator::Signals};
 use std::{
     env, fs,
+    fs::OpenOptions,
+    io::Write,
     os::unix::{fs::PermissionsExt, process::CommandExt},
     path::{Path, PathBuf},
     process::Command,
@@ -40,18 +42,37 @@ pub fn report_kernel(superkey: Option<String>, event: &str, state: &str) {
     }
 }
 
+/// Persist post-fs-data checkpoints before any fallible boot operation.
+/// Android logcat/kernel ring buffers may roll over before a bugreport is collected.
+fn post_fs_checkpoint(stage: &str) {
+    let result = (|| -> std::io::Result<()> {
+        fs::create_dir_all(defs::APATCH_LOG_FOLDER)?;
+        let path = Path::new(defs::APATCH_LOG_FOLDER).join("post-fs-data.trace");
+        let mut file = OpenOptions::new().create(true).append(true).open(path)?;
+        writeln!(file, "{stage}")?;
+        file.sync_data()?;
+        Ok(())
+    })();
+    if let Err(e) = result {
+        warn!("post-fs checkpoint '{stage}' could not be persisted: {e}");
+    }
+}
+
 pub fn on_post_data_fs(superkey: Option<String>) -> Result<()> {
     utils::umask(0);
+    post_fs_checkpoint("entered post-fs-data");
     report_kernel(superkey.clone(), "post-fs-data", "before");
     use std::process::Stdio;
     #[cfg(unix)]
     init_load_su_path(&superkey);
+    post_fs_checkpoint("su path initialized; building live sepolicy");
 
     let mut sepol = get_policy_main(&["magiskpolicy".to_string(), "--live".to_string()])?;
     sepol.magisk_rules();
     sepol
         .to_file("/sys/fs/selinux/load")
         .context("Cannot apply policy")?;
+    post_fs_checkpoint("live sepolicy applied");
 
     info!("Re-privilege apd profile after injecting sepolicy");
     supercall::privilege_apd_profile(&superkey);
@@ -159,10 +180,14 @@ pub fn on_post_data_fs(superkey: Option<String>) -> Result<()> {
     let module_dir = defs::MODULE_DIR; // run modules place
     let module_update_flag = Path::new(defs::WORKING_DIR).join(defs::UPDATE_FILE_NAME); // if update ,there will be renewed modules file
     assets::ensure_binaries().with_context(|| "binary missing")?;
+    post_fs_checkpoint("APatch binaries verified");
 
     if Path::new(defs::MODULE_UPDATE_DIR).exists() {
-        module::handle_updated_modules()?;
-        fs::remove_dir_all(module_update_dir)?;
+        post_fs_checkpoint("modules_update exists; applying updated modules");
+        module::handle_updated_modules().context("Failed to move updated modules into place")?;
+        post_fs_checkpoint("updated modules moved; removing modules_update directory");
+        fs::remove_dir_all(module_update_dir).context("Failed to remove modules_update directory")?;
+        post_fs_checkpoint("modules_update directory removed");
     }
 
     if safe_mode {
@@ -173,8 +198,12 @@ pub fn on_post_data_fs(superkey: Option<String>) -> Result<()> {
         return Ok(());
     }
 
+    post_fs_checkpoint("pruning modules");
     if let Err(e) = module::prune_modules() {
         warn!("prune modules failed: {}", e);
+        post_fs_checkpoint("module pruning failed");
+    } else {
+        post_fs_checkpoint("module pruning completed");
     }
 
     if let Err(e) = restorecon::restorecon() {
@@ -210,6 +239,7 @@ pub fn on_post_data_fs(superkey: Option<String>) -> Result<()> {
 
     env::set_current_dir("/").with_context(|| "failed to chdir to /")?;
     report_kernel(superkey, "post-fs-data", "after");
+    post_fs_checkpoint("post-fs-data completed");
     Ok(())
 }
 
