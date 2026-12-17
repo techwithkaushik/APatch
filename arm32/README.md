@@ -1,33 +1,25 @@
-# ARM32 port status
+# ARM32 userspace port status
 
-This branch is an experimental porting workspace. It is not a supported root release.
+This branch targets Android devices with a 32-bit ARM userspace (armeabi-v7a) running on a supported 64-bit ARM kernel.
 
-## Current work
+## Current build layout
 
-- Gradle can select `-PapatchAbi=armeabi-v7a` without changing the default ARM64 build.
-- The JNI library is compiled for the selected Android ABI.
-- APD is cross-compiled for `armv7-linux-androideabi`.
-- The ARM32 build job verifies that the APK contains ARM32 JNI/APD binaries and no ARM64 native libraries.
-- ARM64-only KernelPatch payload downloads are intentionally skipped for ARM32 builds.
+- The Manager APK, JNI library, APD, kptools, compatibility kpatch, BusyBox, and bootctl are built or packaged as ARM32 ELF binaries.
+- The device kernel payload (kpimg) remains the ARM64 Android build. Android userspace ABI and kernel architecture are separate: a 32-bit Android userspace can run on an ARM64 kernel.
+- KernelPatch release payloads are fetched from techwithkaushik/KernelPatch using the pinned KernelPatch version.
+- The ARM32 Manager build verifies ELF class/machine for native executables and verifies SHA-256 for the selected kpimg, ARM32 kptools, and ARM32 compatibility kpatch release assets.
+- Build only the ARM32 APK on this branch with -PapatchAbi=armeabi-v7a.
 
-## Blocking upstream architecture work
+## Kernel compatibility
 
-The pinned KernelPatch version is 0.14.0. Its published Android release contains `kpimg-android` and `kptools-android`, but does not publish ARM32 variants. The upstream kernel payload sources currently contain AArch64-specific assembly, AArch64 linker layout and AArch64 Linux headers; an x86-64 payload is also present, but there is no ARM32 kernel payload implementation.
+The KernelPatch implementation remains an ARM64 kernel patcher. The ARM32 port here is for the Android userspace tools and syscall-compatibility path; it does not make an ARM32 kernel payload. Do not use an ARM64 kpimg on a genuine 32-bit ARM kernel.
 
-Therefore an ARM32 APK from this branch is only a build/compatibility artifact. It must not be used to patch or flash a device. KernelPatch's ARMv7 bootstrap, cache maintenance, setjmp/longjmp, hook/trampoline implementation, linker script, kptools ELF/boot-image handling, and KPM ABI must be ported and tested before root functionality can be enabled.
+A successful CI build verifies packaging and compile-time ABI checks only. It does not prove that a patched boot image will boot or that APD boot stages, module operations, or package permissions work on a device.
 
 ## Build
 
 ```sh
-./gradlew -PapatchAbi=armeabi-v7a clean assembleDebug
+./gradlew -PapatchAbi=armeabi-v7a clean assembleDebug assembleRelease
 ```
 
-The normal build remains ARM64 by default:
-
-```sh
-./gradlew clean assembleDebug
-```
-
-## Safety rule
-
-Do not install this experimental APK for rooting and do not flash any generated image. A successful APK build does not mean that the kernel payload supports ARM32.
+Do not build or publish an ARM64 Manager APK from this branch for the current ARM32 userspace target.
