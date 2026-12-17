@@ -50,6 +50,13 @@ val kernelPatchAbi: String = "arm64-v8a"
 val kernelPayloadAssetSuffix: String = ""
 val userspaceToolAssetSuffix: String = if (apatchAbi == "armeabi-v7a") "-arm32" else ""
 
+// SHA-256 digests of the KernelPatch 0.14.0 release assets produced by CI.
+val kernelPatchPayloadSha256 = mapOf(
+    "kpimg" to "f80087d071b885e7a6de2bb52b25d581f1cb473c47529a5cf8d73fbe3a8baa06",
+    "kptools-arm32" to "9451215af067e67632e49923ff1aba8d5cb6157d0778fafdda8af2334b467dcd",
+    "kpatch-arm32" to "839f9d3d95218086af92a346fa51b77ba6336e971f0b444ff4178c419764e467",
+)
+
 apksign {
     storeFileProperty = "KEYSTORE_FILE"
     storePasswordProperty = "KEYSTORE_PASSWORD"
@@ -301,6 +308,15 @@ val arm32BusyboxSha256 = "b4d0551feabaf314e53c79316c980e8f66432e9fb91a69dbbf10a9
 val arm32BootctlUrl = "https://github.com/topjohnwu/magisk-files/releases/download/files/bootctl-android-14.0.0_r1.zip"
 val arm32BootctlSha256 = "2cf515aeb17259e88393a1322671ebab1968925864bc04ae57dad54e53ccf15b"
 
+fun requirePinnedSha256(file: File, payloadName: String) {
+    val expected = kernelPatchPayloadSha256[payloadName]
+        ?: error("No pinned SHA-256 for KernelPatch payload: $payloadName")
+    val actual = sha256(file)
+    require(actual == expected) {
+        "$payloadName checksum mismatch: expected $expected, got $actual"
+    }
+}
+
 fun sha256(file: File): String {
     val digest = MessageDigest.getInstance("SHA-256")
     file.inputStream().use { input ->
@@ -440,6 +456,7 @@ if (!skipKernelPatchDownloads) {
             require(kpimgFile.isFile && kpimgFile.length() >= 64L) {
                 "Missing or truncated KernelPatch payload: ${kpimgFile.absolutePath}"
             }
+            requirePinnedSha256(kpimgFile, "kpimg")
             val kpimg = kpimgFile.readBytes()
             require(String(kpimg, 0, 6, Charsets.US_ASCII) == "KP1158") {
                 "KernelPatch preset magic is missing from kpimg"
@@ -474,9 +491,13 @@ if (!skipKernelPatchDownloads) {
             val nativeDir = File("${project.projectDir}/libs/$apatchAbi")
             // bootctl is only required for inactive-slot installation. Normal
             // patching must remain buildable on devices without a boot-control HAL.
-            requireElf(File(nativeDir, "libkptools.so"), apatchAbi)
+            val kptoolsFile = File(nativeDir, "libkptools.so")
+            requireElf(kptoolsFile, apatchAbi)
             if (apatchAbi == "armeabi-v7a") {
-                requireElf(File(nativeDir, "libkpatch.so"), apatchAbi)
+                requirePinnedSha256(kptoolsFile, "kptools-arm32")
+                val kpatchFile = File(nativeDir, "libkpatch.so")
+                requireElf(kpatchFile, apatchAbi)
+                requirePinnedSha256(kpatchFile, "kpatch-arm32")
                 requireElf(File(nativeDir, "libbusybox.so"), apatchAbi)
                 requireElf(File(nativeDir, "libbootctl.so"), apatchAbi)
             } else {
