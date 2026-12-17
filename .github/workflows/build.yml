@@ -84,7 +84,7 @@ jobs:
           echo 'org.gradle.jvmargs=-Xmx2048m' >> gradle.properties
           echo 'android.native.buildOutput=verbose' >> gradle.properties
           sed -i 's/org.gradle.configuration-cache=true//g' gradle.properties
-          ./gradlew clean assembleDebug assembleRelease
+          ./gradlew -PapatchAbi=armeabi-v7a clean assembleDebug assembleRelease
           echo "BUILD_TOOL_VERSION=$(ls /usr/local/lib/android/sdk/build-tools/ | tail -n 1)" >> $GITHUB_ENV
 
       - name: Sign Release (v2 only)
@@ -126,38 +126,16 @@ jobs:
       - name: Upload build artifact1
         uses: actions/upload-artifact@v7
         with:
-          name: APatch-Release
+          name: APatch-ARM32-Release
           path: |
             ${{ steps.sign_app.outputs.signedReleaseFile }}
 
       - name: Upload build artifact2
         uses: actions/upload-artifact@v7
         with:
-          name: APatch-Debug
+          name: APatch-ARM32-Debug
           path: |
             ${{ steps.sign_debug_app.outputs.signedReleaseFile }}
-
-      - name: Preserve ARM64 APKs for release and channel upload
-        id: preserve_arm64
-        if: ${{ steps.sign_app.outputs.signedReleaseFile != '' && steps.sign_debug_app.outputs.signedReleaseFile != '' }}
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/apatch-arm64"
-          RELEASE_APK="${{ steps.sign_app.outputs.signedReleaseFile }}"
-          DEBUG_APK="${{ steps.sign_debug_app.outputs.signedReleaseFile }}"
-          cp "$RELEASE_APK" "$RUNNER_TEMP/apatch-arm64/"
-          cp "$DEBUG_APK" "$RUNNER_TEMP/apatch-arm64/"
-          echo "releaseFile=$RUNNER_TEMP/apatch-arm64/$(basename "$RELEASE_APK")" >> "$GITHUB_OUTPUT"
-          echo "debugFile=$RUNNER_TEMP/apatch-arm64/$(basename "$DEBUG_APK")" >> "$GITHUB_OUTPUT"
-
-      # Build the ARM32 Android manager with its own 32-bit JNI/APD and
-      # KernelPatch userspace tools. The packaged kpimg remains ARM64, so this
-      # APK manages and patches ARM64 boot images on 32-bit Android userspace.
-      - name: Build ARM32 manager
-        if: ${{ github.ref == 'refs/heads/arm32-port' || github.ref_type == 'tag' }}
-        run: |
-          set -euo pipefail
-          ./gradlew -PapatchAbi=armeabi-v7a clean assembleDebug assembleRelease
 
       - name: Verify all ARM32 native libraries
         if: ${{ github.ref == 'refs/heads/arm32-port' || github.ref_type == 'tag' }}
@@ -201,48 +179,6 @@ jobs:
                       print(f"OK {variant}: {name} is ELF32/ARM")
           PY
 
-      - name: Sign ARM32 Release APK (v2 only)
-        id: sign_arm32_app
-        if: ${{ github.ref == 'refs/heads/arm32-port' || github.ref_type == 'tag' }}
-        env:
-          BUILD_TOOLS_VERSION: ${{ env.BUILD_TOOL_VERSION }}
-          KEYSTORE_FILE: ${{ steps.keystore.outputs.filePath }}
-          KEY_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
-        run: |
-          SIGNED=$(bash .github/scripts/sign_v2_only.sh app/build/outputs/apk/release | tail -n 1)
-          echo "signedReleaseFile=$SIGNED" >> "$GITHUB_OUTPUT"
-
-      - name: Sign ARM32 Debug APK (v2 only)
-        id: sign_arm32_debug_app
-        if: ${{ github.ref == 'refs/heads/arm32-port' || github.ref_type == 'tag' }}
-        env:
-          BUILD_TOOLS_VERSION: ${{ env.BUILD_TOOL_VERSION }}
-          KEYSTORE_FILE: ${{ steps.keystore.outputs.filePath }}
-          KEY_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
-        run: |
-          SIGNED=$(bash .github/scripts/sign_v2_only.sh app/build/outputs/apk/debug | tail -n 1)
-          echo "signedDebugFile=$SIGNED" >> "$GITHUB_OUTPUT"
-
-      - name: Upload ARM32 Release APK
-        if: ${{ github.ref == 'refs/heads/arm32-port' || github.ref_type == 'tag' }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: APatch-ARM32-Release
-          path: ${{ steps.sign_arm32_app.outputs.signedReleaseFile }}
-          if-no-files-found: error
-
-      - name: Upload ARM32 Debug APK
-        if: ${{ github.ref == 'refs/heads/arm32-port' || github.ref_type == 'tag' }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: APatch-ARM32-Debug
-          path: ${{ steps.sign_arm32_debug_app.outputs.signedDebugFile }}
-          if-no-files-found: error
-
       - name: Post to channel
         if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.ref_type != 'tag' }}
         env:
@@ -271,8 +207,7 @@ jobs:
           token: ${{ github.token }}
           tag: ${{ steps.parse_version.outputs.VERSION }}
           artifacts: |
-            ${{ steps.preserve_arm64.outputs.releaseFile }}
-            ${{ steps.sign_arm32_app.outputs.signedReleaseFile }}
+            ${{ steps.sign_app.outputs.signedReleaseFile }}
           generateReleaseNotes: true
           makeLatest: true
           replacesArtifacts: true
