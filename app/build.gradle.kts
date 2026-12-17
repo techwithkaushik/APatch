@@ -343,12 +343,13 @@ tasks.getByName("preBuild").dependsOn("mergeScripts")
 // ARM32 release assets must be published by KernelPatch before a patch-capable
 // ARM32 APK can be built. Use the explicit opt-out only for app/JNI smoke tests.
 if (!skipKernelPatchDownloads) {
-    tasks.getByName("preBuild").dependsOn(
-        "downloadKpimg",
-        "downloadKptools",
-    ) + if (apatchAbi == "armeabi-v7a") listOf("downloadCompatKpatch") else emptyList()
+    val kernelPatchDownloadTasks = mutableListOf("downloadKpimg", "downloadKptools")
+    if (apatchAbi == "armeabi-v7a") {
+        kernelPatchDownloadTasks += "downloadCompatKpatch"
+    }
+    tasks.getByName("preBuild").dependsOn(kernelPatchDownloadTasks)
     tasks.register("verifySelectedKernelPatchPayloads") {
-        dependsOn("downloadKpimg", "downloadKptools")
+        dependsOn(kernelPatchDownloadTasks)
         doLast {
             val kpimgFile = File("${project.projectDir}/src/main/assets/kpimg")
             require(kpimgFile.isFile && kpimgFile.length() >= 64L) {
