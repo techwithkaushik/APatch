@@ -3,6 +3,8 @@
 import com.android.build.gradle.tasks.PackageApplication
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import java.net.URI
+import java.security.MessageDigest
+import java.util.zip.ZipFile
 
 plugins {
     alias(libs.plugins.agp.app)
@@ -300,7 +302,7 @@ val arm32BootctlUrl = "https://github.com/topjohnwu/magisk-files/releases/downlo
 val arm32BootctlSha256 = "2cf515aeb17259e88393a1322671ebab1968925864bc04ae57dad54e53ccf15b"
 
 fun sha256(file: File): String {
-    val digest = java.security.MessageDigest.getInstance("SHA-256")
+    val digest = MessageDigest.getInstance("SHA-256")
     file.inputStream().use { input ->
         val buffer = ByteArray(64 * 1024)
         while (true) {
@@ -335,7 +337,7 @@ tasks.register("downloadArm32SupportLibraries") {
         abiDir.mkdirs()
 
         fun extractAbiBinary(archive: File, entryName: String, outputName: String) {
-            java.util.zip.ZipFile(archive).use { zip ->
+            ZipFile(archive).use { zip ->
                 val entry = zip.getEntry("$apatchAbi/$entryName")
                     ?: error("Missing $apatchAbi/$entryName in ${archive.name}")
                 require(!entry.isDirectory && entry.size > 0L) {
