@@ -185,14 +185,20 @@ jobs:
           SIGNED=$(bash .github/scripts/sign_v2_only.sh app/build/outputs/apk/debug | tail -n 1)
           echo "signedDebugFile=$SIGNED" >> "$GITHUB_OUTPUT"
 
-      - name: Upload ARM32 manager APKs
+      - name: Upload ARM32 Release APK
         if: ${{ github.ref == 'refs/heads/arm32-port' || github.ref_type == 'tag' }}
         uses: actions/upload-artifact@v7
         with:
-          name: APatch-ARM32-Android
-          path: |
-            ${{ steps.sign_arm32_app.outputs.signedReleaseFile }}
-            ${{ steps.sign_arm32_debug_app.outputs.signedDebugFile }}
+          name: APatch-ARM32-Release
+          path: ${{ steps.sign_arm32_app.outputs.signedReleaseFile }}
+          if-no-files-found: error
+
+      - name: Upload ARM32 Debug APK
+        if: ${{ github.ref == 'refs/heads/arm32-port' || github.ref_type == 'tag' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: APatch-ARM32-Debug
+          path: ${{ steps.sign_arm32_debug_app.outputs.signedDebugFile }}
           if-no-files-found: error
 
       - name: Post to channel
