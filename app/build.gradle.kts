@@ -52,7 +52,7 @@ val userspaceToolAssetSuffix: String = if (apatchAbi == "armeabi-v7a") "-arm32" 
 
 // SHA-256 digests of the KernelPatch 0.14.0 release assets produced by CI.
 val kernelPatchPayloadSha256 = mapOf(
-    "kpimg" to "f80087d071b885e7a6de2bb52b25d581f1cb473c47529a5cf8d73fbe3a8baa06",
+    "kpimg" to "08486460a2d63a87d34fdf85cb42fbd845e6dd77f4e60b5e2810b1037bcc1eda",
     "kptools-arm32" to "9451215af067e67632e49923ff1aba8d5cb6157d0778fafdda8af2334b467dcd",
     "kpatch-arm32" to "839f9d3d95218086af92a346fa51b77ba6336e971f0b444ff4178c419764e467",
 )
