@@ -52,6 +52,10 @@ fn exec_install_script(module_file: &str, is_metamodule: bool, module_id: &str) 
     let result = Command::new(assets::BUSYBOX_PATH)
         .args(["sh", "-c", &install_script])
         .envs(get_common_script_envs(Some(module_id)))
+        // This command is invoked after Android boot has completed. Force
+        // Magisk-compatible boot-mode installation so ZIP contents always
+        // land in modules_update and are activated transactionally at reboot.
+        .env("BOOTMODE", "true")
         .env("OUTFD", "1")
         .env("ZIPFILE", realpath)
         .status()?;
@@ -435,10 +439,13 @@ fn _install_module(zip: &str) -> Result<()> {
 
     let modules_dir = Path::new(defs::MODULE_DIR);
     let modules_update_dir = Path::new(defs::MODULE_UPDATE_DIR);
-    if !Path::new(modules_dir).exists() {
-        fs::create_dir(modules_dir).expect("Failed to create modules folder");
+    ensure_dir_exists(modules_dir).context("Failed to create modules folder")?;
+    ensure_dir_exists(modules_update_dir).context("Failed to create modules_update folder")?;
+    #[cfg(unix)]
+    {
         let permissions = fs::Permissions::from_mode(0o700);
-        fs::set_permissions(modules_dir, permissions).expect("Failed to set permissions");
+        fs::set_permissions(modules_dir, permissions)?;
+        fs::set_permissions(modules_update_dir, permissions)?;
     }
 
     if is_metamodule {
@@ -479,16 +486,17 @@ fn _install_module(zip: &str) -> Result<()> {
         let permissions = fs::Permissions::from_mode(0o700);
         fs::set_permissions(module_dir.clone(), permissions).expect("Failed to set permissions");
     }
-    // unzip the image and move it to modules_update/<id> dir
-    let file = fs::File::open(zip)?;
-    let mut archive = zip::ZipArchive::new(file)?;
-    archive.extract(&_module_update_dir)?;
-
+    // installer.sh owns extraction and applies the standard Magisk
+    // installer semantics. Pre-extracting with zip::extract() here was
+    // redundant: installer.sh removes MODPATH before extracting again, and
+    // could leave a partial modules_update tree if extraction failed.
     println!("- Running module installer");
     exec_install_script(zip, is_metamodule, module_id)?;
 
     // set permission and selinux context for $MOD/system
-    let module_system_dir = PathBuf::from(module_dir.clone()).join("system");
+    // BOOTMODE=true installs into modules_update; restorecon must target
+    // the staged module, not the old active module directory.
+    let module_system_dir = modules_update_dir.join(module_id).join("system");
     if module_system_dir.exists() {
         #[cfg(unix)]
         fs::set_permissions(&module_system_dir, fs::Permissions::from_mode(0o755))?;
