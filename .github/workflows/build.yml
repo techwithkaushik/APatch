@@ -124,7 +124,6 @@ jobs:
           path: "app/build/outputs/mapping/release/"
 
       - name: Upload build artifact1
-        env:
         uses: actions/upload-artifact@v7
         with:
           name: APatch-Release
@@ -132,7 +131,6 @@ jobs:
             ${{ steps.sign_app.outputs.signedReleaseFile }}
 
       - name: Upload build artifact2
-        env:
         uses: actions/upload-artifact@v7
         with:
           name: APatch-Debug
