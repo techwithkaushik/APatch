@@ -17,7 +17,13 @@ include!(concat!(env!("OUT_DIR"), "/kp_version.rs"));
 
 const KSTORAGE_EXCLUDE_LIST_GROUP: i32 = 1;
 
+// AArch64 native syscall table uses 45; AArch32 EABI on an arm64
+// kernel enters through compat syscall __NR_truncate=92. KernelPatch
+// installs the same supercall dispatcher on both syscall tables.
+#[cfg(target_pointer_width = "64")]
 const __NR_SUPERCALL: c_long = 45;
+#[cfg(target_pointer_width = "32")]
+const __NR_SUPERCALL: c_long = 92;
 const SUPERCALL_SU: c_long = 0x1010;
 const SUPERCALL_KSTORAGE_WRITE: c_long = 0x1041;
 const SUPERCALL_SU_GRANT_UID: c_long = 0x1100;
