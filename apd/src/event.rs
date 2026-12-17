@@ -47,6 +47,13 @@ pub fn report_kernel(superkey: Option<String>, event: &str, state: &str) {
 fn post_fs_checkpoint(stage: &str) {
     let result = (|| -> std::io::Result<()> {
         fs::create_dir_all(defs::APATCH_LOG_FOLDER)?;
+        // This helper creates the log directory before the regular log setup
+        // runs. Enforce APatch's private directory mode here as well, otherwise
+        // the later "if missing" chmod is skipped and umask(0) leaves it open.
+        fs::set_permissions(
+            defs::APATCH_LOG_FOLDER,
+            fs::Permissions::from_mode(0o700),
+        )?;
         let path = Path::new(defs::APATCH_LOG_FOLDER).join("post-fs-data.trace");
         let mut file = OpenOptions::new().create(true).append(true).open(path)?;
         writeln!(file, "{stage}")?;
@@ -286,6 +293,10 @@ pub fn on_services(superkey: Option<String>) -> Result<()> {
 fn boot_completed_checkpoint(stage: &str) {
     let result = (|| -> std::io::Result<()> {
         fs::create_dir_all(defs::APATCH_LOG_FOLDER)?;
+        fs::set_permissions(
+            defs::APATCH_LOG_FOLDER,
+            fs::Permissions::from_mode(0o700),
+        )?;
         let path = Path::new(defs::APATCH_LOG_FOLDER).join("boot-completed.trace");
         let mut file = OpenOptions::new().create(true).append(true).open(path)?;
         writeln!(file, "{stage}")?;
