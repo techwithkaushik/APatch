@@ -63,7 +63,7 @@ val userspaceToolsAsset: String = when (apatchAbi) {
     "armeabi-v7a" -> "kptools-android-arm32"
     else -> error("Unsupported APatch ABI: $apatchAbi")
 }
-val compatKpatchAsset: String = when (apatchAbi) {
+val compatKpatchAsset: String? = when (apatchAbi) {
     "armeabi-v7a" -> "kpatch-android-arm32"
     "arm64-v8a" -> null
     else -> error("Unsupported APatch ABI: $apatchAbi")
