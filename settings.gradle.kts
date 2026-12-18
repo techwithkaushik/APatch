@@ -1,19 +1,9 @@
 @file:Suppress("UnstableApiUsage")
 
 pluginManagement {
-    // Resolve AGP from Google's implementation artifact directly. This avoids
-    // relying on the separate plugin-marker artifact being mirrored by the
-    // Gradle Plugin Portal in CI environments.
-    resolutionStrategy {
-        eachPlugin {
-            if (requested.id.id == "com.android.application") {
-                useModule("com.android.tools.build:gradle:${requested.version}")
-            }
-        }
-    }
     repositories {
-        google()
         gradlePluginPortal()
+        google()
         mavenCentral()
     }
 }
