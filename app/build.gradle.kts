@@ -291,9 +291,7 @@ registerDownloadTask(
 // upstream APatch. Both archives contain per-ABI binaries; never reuse ARM64
 // executables in the ARM32 APK.
 val arm32BusyboxUrl = "https://github.com/topjohnwu/magisk-files/releases/download/files/busybox-1.36.1.1.zip"
-val arm32BusyboxSha256 = "b4d0551feabaf314e53c79316c980e8f66432e9fb91a69dbbf10a93564b40951"
 val arm32BootctlUrl = "https://github.com/topjohnwu/magisk-files/releases/download/files/bootctl-android-14.0.0_r1.zip"
-val arm32BootctlSha256 = "2cf515aeb17259e88393a1322671ebab1968925864bc04ae57dad54e53ccf15b"
 
 tasks.register("downloadArm32SupportLibraries") {
     onlyIf { apatchAbi == "armeabi-v7a" }
