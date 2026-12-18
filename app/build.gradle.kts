@@ -29,20 +29,45 @@ val kernelPatchVersion: String = rootProject.extra["kernelPatchVersion"] as Stri
 val kernelPatchReleaseRepo: String = providers.gradleProperty("kernelPatchReleaseRepo")
     .orElse("techwithkaushik/KernelPatch").get()
 val kernelPatchReleaseBaseUrl: String = "https://github.com/$kernelPatchReleaseRepo/releases/download"
-// This branch builds the ARM32 Android userspace APK by default.
-val apatchAbi: String = providers.gradleProperty("apatchAbi").orElse("armeabi-v7a").get()
+// Select the Android userspace ABI explicitly. This is independent from
+// the kernel architecture: a 32-bit Android userspace can run on an ARM64
+// kernel, which is the target used by the ARM32 port.
+val apatchAbi: String = providers.gradleProperty("apatchAbi")
+    .orElse("armeabi-v7a")
+    .get()
+    .also { abi ->
+        require(abi == "armeabi-v7a" || abi == "arm64-v8a") {
+            "Unsupported APatch ABI '$abi'. Use armeabi-v7a or arm64-v8a."
+        }
+    }
 val apdRustTarget: String = when (apatchAbi) {
     "arm64-v8a" -> "aarch64-linux-android"
     "armeabi-v7a" -> "armv7-linux-androideabi"
     else -> error("Unsupported APatch ABI: $apatchAbi")
 }
 
-// This port intentionally supports ARM64 kernels only. The Android
-// userspace ABI selects the executable/JNI tools, while kpimg remains the
-// ARM64 kernel payload for both ARM32 and ARM64 APatch APKs.
-val kernelPatchAbi: String = "arm64-v8a"
-val kernelPayloadAssetSuffix: String = ""
-val userspaceToolAssetSuffix: String = if (apatchAbi == "armeabi-v7a") "-arm32" else ""
+// KernelPatch release assets are selected by target architecture at build
+// time. kpimg is the ARM64 kernel payload; kptools and compatibility tools
+// are Android userspace executables and must match the APK ABI.
+val kernelPatchAbi: String = providers.gradleProperty("kernelPatchAbi")
+    .orElse("arm64-v8a")
+    .get()
+    .also { abi ->
+        require(abi == "arm64-v8a") {
+            "This APatch port currently packages ARM64 kpimg only; unsupported kernelPatchAbi: $abi"
+        }
+    }
+val kernelPayloadAsset: String = "kpimg-android"
+val userspaceToolsAsset: String = when (apatchAbi) {
+    "arm64-v8a" -> "kptools-android"
+    "armeabi-v7a" -> "kptools-android-arm32"
+    else -> error("Unsupported APatch ABI: $apatchAbi")
+}
+val compatKpatchAsset: String = when (apatchAbi) {
+    "armeabi-v7a" -> "kpatch-android-arm32"
+    "arm64-v8a" -> null
+    else -> error("Unsupported APatch ABI: $apatchAbi")
+}
 
 apksign {
     storeFileProperty = "KEYSTORE_FILE"
@@ -275,14 +300,14 @@ fun downloadFileRetry(url: String, destFile: File, maxRetries: Int = 6) {
 
 registerDownloadTask(
     taskName = "downloadKpimg",
-    srcUrl = "$kernelPatchReleaseBaseUrl/$kernelPatchVersion/kpimg-android$kernelPayloadAssetSuffix",
+    srcUrl = "$kernelPatchReleaseBaseUrl/$kernelPatchVersion/$kernelPayloadAsset",
     destPath = "${project.projectDir}/src/main/assets/kpimg",
     project = project
 )
 
 registerDownloadTask(
     taskName = "downloadKptools",
-    srcUrl = "$kernelPatchReleaseBaseUrl/$kernelPatchVersion/kptools-android$userspaceToolAssetSuffix",
+    srcUrl = "$kernelPatchReleaseBaseUrl/$kernelPatchVersion/$userspaceToolsAsset",
     destPath = "${project.projectDir}/libs/$apatchAbi/libkptools.so",
     project = project
 )
@@ -328,10 +353,10 @@ tasks.register("downloadArm32SupportLibraries") {
 
 // KernelPatch 0.14.0 publishes the compatibility CLI only for ARM32.
 // The ARM64 Manager does not consume this legacy fallback.
-if (apatchAbi == "armeabi-v7a") {
+compatKpatchAsset?.let { asset ->
     registerDownloadTask(
         taskName = "downloadCompatKpatch",
-        srcUrl = "$kernelPatchReleaseBaseUrl/$kernelPatchVersion/kpatch-android-arm32",
+        srcUrl = "$kernelPatchReleaseBaseUrl/$kernelPatchVersion/$asset",
         destPath = "${project.projectDir}/libs/$apatchAbi/libkpatch.so",
         project = project
     )
