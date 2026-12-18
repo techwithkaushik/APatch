@@ -108,7 +108,11 @@ public final class SuFilePathHandler implements WebViewAssetLoader.PathHandler {
             mContext = context;
             mInsetsSupplier = insetsSupplier;
             mOnInsetsRequestedListener = onInsetsRequestedListener;
-            rootShell = APatchCliKt.createRootShell(true);
+            // WebUI files live under /data/adb/modules and are not readable by the
+            // Manager UID. Do not accept createRootShell()'s non-root `sh` fallback:
+            // it makes path resolution fail and the WebUI appear blank.
+            // Keep global mount visibility so metamodule-managed module paths resolve.
+            rootShell = APatchCliKt.createRootShell(true, true);
             mShell = rootShell;
             String canonicalDirectory = canonicalizePath(directory.getAbsolutePath(), rootShell);
             mDirectory = new File(getDirectoryPath(canonicalDirectory));
