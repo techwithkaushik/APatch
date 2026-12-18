@@ -32,9 +32,6 @@ fun getVersionCode(): Int {
     val props = java.util.Properties().apply {
         File(rootDir, "version.properties").inputStream().use { load(it) }
     }
-    // Experimental ARM32 CI can pin the manager code to the version requested
-    // for device testing; normal builds retain epoch + full git commit count.
-    providers.gradleProperty("managerVersionCode").orNull?.toIntOrNull()?.let { return it }
     val epoch = props.getProperty("managerVersionEpoch").toInt()
     return epoch + getGitCommitCount()
 }
