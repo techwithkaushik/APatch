@@ -558,8 +558,6 @@ tasks.clean {
 }
 
 dependencies {
-    // Packages the AndroidX native path engine for each selected Android ABI.
-    implementation("androidx.graphics:graphics-path:1.1.0")
     implementation(libs.androidx.appcompat)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.core.splashscreen)
