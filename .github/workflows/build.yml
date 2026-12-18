@@ -9,6 +9,7 @@ on:
       - 'app/**'
       - 'apd/**'
       - 'build.gradle.kts'
+      - 'settings.gradle.kts'
       - 'gradle/libs.versions.toml'
       - 'version.properties'
   pull_request:
@@ -18,6 +19,7 @@ on:
       - 'app/**'
       - 'apd/**'
       - 'build.gradle.kts'
+      - 'settings.gradle.kts'
       - 'gradle/libs.versions.toml'
       - 'version.properties'
   workflow_call:
