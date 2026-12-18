@@ -52,22 +52,6 @@ set +x
   fi
 fi
 
-# ARM32 userspace port: the device kernel and KernelPatch payload must remain
-# AArch64. The executable ABI is ARM32; the kernel image ABI is not.
-KERNEL_ARCH=$(./kptools detect-arch kernel)
-arch_rc=$?
-if [ $arch_rc -ne 0 ] || [ "$KERNEL_ARCH" != "arm64" ]; then
-  >&2 echo "- Unsupported kernel architecture: ${KERNEL_ARCH:-unknown}; ARM64 kernel required."
-  exit 1
-fi
-
-KPIMG_ARCH=$(./kptools detect-kpimg-arch kpimg)
-kpimg_rc=$?
-if [ $kpimg_rc -ne 0 ] || [ "$KPIMG_ARCH" != "arm64" ]; then
-  >&2 echo "- KernelPatch payload architecture mismatch: ${KPIMG_ARCH:-unknown}; ARM64 payload required."
-  exit 1
-fi
-
 if [ ! $(./kptools -i kernel -f | grep CONFIG_KALLSYMS=y) ]; then
 	echo "- Patcher has Aborted!"
 	echo "- APatch requires CONFIG_KALLSYMS to be Enabled."
