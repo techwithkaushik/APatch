@@ -45,39 +45,13 @@ class PatchEngine(
     var isPrepared = false
 
     suspend fun prepareEnv() = withContext(Dispatchers.IO) {
-        // Validate every ABI-specific dependency before touching the existing
-        // patch workspace or migrating the user's boot image.
-        // kptools is the only bundled executable required by the current
-        // patch scripts. They run under Android's system shell; BusyBox and
-        // the legacy kpatch CLI are not invoked by this flow.
-        // bootctl is only needed by optional next-slot installation.
-        val requiredExecs = listOf("libkptools.so")
-        val optionalExecs = listOf("libbootctl.so")
-        val info = apApp.applicationInfo
-        val nativeLibDir = File(info.nativeLibraryDir)
-        val missingExecutables = requiredExecs.filterNot { File(nativeLibDir, it).isFile }
-        val availableExecutables = (requiredExecs + optionalExecs)
-            .filter { File(nativeLibDir, it).isFile }
-        if (missingExecutables.isNotEmpty()) {
-            val message = buildString {
-                append("Boot image patching is unavailable for this build. Missing native tools: ")
-                append(missingExecutables.joinToString())
-                append(". These tools must be built for the device ABI; ARM64 binaries cannot be used by ARM32.")
-            }
-            onError(message)
-            throw IOException(message)
-        }
-        if ("kpimg" !in (apApp.assets.list("") ?: emptyArray())) {
-            val message = "Boot image patching is unavailable: the required ARM64 KernelPatch payload is missing."
-            onError(message)
-            throw IOException(message)
-        }
-
-        val libs = availableExecutables.map { File(nativeLibDir, it) }
-
         migrateOriImage()
         patchDir.deleteRecursively()
         patchDir.mkdirs()
+
+        val execs = listOf("libkptools.so", "libbusybox.so", "libkpatch.so", "libbootctl.so")
+        val info = apApp.applicationInfo
+        val libs = File(info.nativeLibraryDir).listFiles { _, name -> execs.contains(name) } ?: emptyArray()
 
         for (lib in libs) {
             val name = lib.name.substring(3, lib.name.length - 3)
@@ -105,29 +79,6 @@ class PatchEngine(
         for (script in listOf("boot_patch.sh", "boot_unpatch.sh", "boot_extract.sh", "util_functions.sh", "kpimg")) {
             val dest = File(patchDir, script)
             apApp.assets.open(script).writeTo(dest)
-        }
-        // Execute the packaged tools on-device before exposing patch actions.
-        // This catches wrong ELF ABI, linker failures, and unusable kpimg early.
-        val shellProbe = shellForResult(
-            shell,
-            "cd $patchDir",
-            "sh -c 'echo APATCH_SYSTEM_SHELL_READY'"
-        )
-        if (!shellProbe.isSuccess || shellProbe.out.none { it.trim() == "APATCH_SYSTEM_SHELL_READY" }) {
-            val detail = shellProbe.err.joinToString("\n").ifBlank { "Android system shell probe failed" }
-            val message = "Android system shell is unavailable for boot image patching: $detail"
-            onError(message)
-            throw IOException(message)
-        }
-
-        val kpimgProbe = shellForResult(shell, "cd $patchDir", "./kptools -l -k kpimg")
-        if (!kpimgProbe.isSuccess || kpimgProbe.out.isEmpty()) {
-            val detail = kpimgProbe.err.joinToString("\n").ifBlank {
-                kpimgProbe.out.joinToString("\n").ifBlank { "kptools could not parse kpimg" }
-            }
-            val message = "ARM64 KernelPatch payload/tool validation failed: $detail"
-            onError(message)
-            throw IOException(message)
         }
         isPrepared = true
     }
@@ -237,7 +188,7 @@ class PatchEngine(
         var cmdBuilder = "boot_extract.sh"
         if (mode == PatchMode.INSTALL_TO_NEXT_SLOT) cmdBuilder += " true"
 
-        val result = shellForResult(shell, "export ASH_STANDALONE=1", "cd $patchDir", "sh $cmdBuilder")
+        val result = shellForResult(shell, "export ASH_STANDALONE=1", "cd $patchDir", "./busybox sh $cmdBuilder")
 
         if (result.isSuccess) {
             val outSlot = result.out.firstOrNull { it.startsWith("SLOT=") }?.removePrefix("SLOT=") ?: ""
@@ -481,10 +432,6 @@ class PatchEngine(
     }
 
     suspend fun doPatch(state: PatchUiState, mode: PatchMode, useKey: Boolean) = withContext(Dispatchers.IO) {
-        if (mode == PatchMode.INSTALL_TO_NEXT_SLOT && !File(patchDir, "bootctl").isFile) {
-            onError("Next-slot installation is unavailable because this build has no compatible bootctl binary. Use patch-only or normal install mode.")
-            return@withContext
-        }
         if (state.kimgInfo.banner.isEmpty()) {
             onError("Aborting: No valid kernel detected to patch.")
             return@withContext
@@ -498,7 +445,7 @@ class PatchEngine(
         val logs = streamShellOutput(onLog)
         logs.add("****************************")
 
-        var patchCommand = mutableListOf("sh boot_patch.sh \"$0\" \"$@\"")
+        var patchCommand = mutableListOf("./busybox sh boot_patch.sh \"$0\" \"$@\"")
         var isKpOld = false
         val superkeyToUse = if (useKey && state.superkey.isNotEmpty()) state.superkey else "su"
 
@@ -512,7 +459,7 @@ class PatchEngine(
                 ))
                 patchCommand.addAll(listOf(superkeyToUse, srcBoot.path, "true"))
             } else {
-                patchCommand = mutableListOf("sh", "boot_patch.sh")
+                patchCommand = mutableListOf("./busybox", "sh", "boot_patch.sh")
                 patchCommand.addAll(listOf(superkeyToUse, srcBoot.path, "true"))
                 isKpOld = true
             }
