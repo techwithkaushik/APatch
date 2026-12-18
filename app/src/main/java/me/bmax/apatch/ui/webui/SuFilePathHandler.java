@@ -103,23 +103,27 @@ public final class SuFilePathHandler implements WebViewAssetLoader.PathHandler {
      * @throws IllegalArgumentException if the directory is not allowed.
      */
     public SuFilePathHandler(@NonNull Context context, @NonNull File directory, @NonNull InsetsSupplier insetsSupplier, @NonNull OnInsetsRequestedListener onInsetsRequestedListener) {
+        Shell rootShell = null;
         try {
             mContext = context;
             mInsetsSupplier = insetsSupplier;
             mOnInsetsRequestedListener = onInsetsRequestedListener;
-            mShell = APatchCliKt.createRootShell(true);
-            String canonicalDirectory = canonicalizePath(directory.getAbsolutePath(), mShell);
+            rootShell = APatchCliKt.createRootShell(true);
+            mShell = rootShell;
+            String canonicalDirectory = canonicalizePath(directory.getAbsolutePath(), rootShell);
             mDirectory = new File(getDirectoryPath(canonicalDirectory));
             if (!isAllowedInternalStorageDir()) {
-                mShell.close();
+                rootShell.close();
                 throw new IllegalArgumentException("The given directory is not an allowed module WebUI directory: "
                         + directory.getPath());
             }
         } catch (IOException e) {
-            try {
-                mShell.close();
-            } catch (IOException ignored) {
-                // Best-effort cleanup after path resolution failed.
+            if (rootShell != null) {
+                try {
+                    rootShell.close();
+                } catch (IOException ignored) {
+                    // Best-effort cleanup after path resolution failed.
+                }
             }
             throw new IllegalArgumentException(
                     "Failed to resolve the canonical path for the given directory: "
