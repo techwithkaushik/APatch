@@ -3,7 +3,7 @@ name: Build Manager
 on:
   push:
     tags: [ "*" ]
-    branches: [ "main", "arm32-port" ]
+    branches: [ "arm32-port" ]
     paths:
       - '.github/workflows/build.yml'
       - 'app/**'
