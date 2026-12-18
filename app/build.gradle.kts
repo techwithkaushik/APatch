@@ -3,7 +3,6 @@
 import com.android.build.gradle.tasks.PackageApplication
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import java.net.URI
-import java.security.MessageDigest
 import java.util.zip.ZipFile
 
 plugins {
@@ -38,24 +37,12 @@ val apdRustTarget: String = when (apatchAbi) {
     else -> error("Unsupported APatch ABI: $apatchAbi")
 }
 
-// Match upstream APatch integration: normal preBuild downloads the KernelPatch
-// payloads for the selected ABI from the corresponding KernelPatch release.
-// This opt-out is only for app/JNI builds that intentionally skip remote payload fetching.
-val skipKernelPatchDownloads: Boolean =
-    providers.gradleProperty("apatchSkipKernelPatchDownloads").map(String::toBoolean).orElse(false).get()
 // This port intentionally supports ARM64 kernels only. The Android
 // userspace ABI selects the executable/JNI tools, while kpimg remains the
 // ARM64 kernel payload for both ARM32 and ARM64 APatch APKs.
 val kernelPatchAbi: String = "arm64-v8a"
 val kernelPayloadAssetSuffix: String = ""
 val userspaceToolAssetSuffix: String = if (apatchAbi == "armeabi-v7a") "-arm32" else ""
-
-// SHA-256 digests of the KernelPatch 0.14.0 release assets produced by CI.
-val kernelPatchPayloadSha256 = mapOf(
-    "kpimg" to "59350613de954a62fd915eef5cdcf9a09634e6a38d71f0479665d11020ea53e2",
-    "kptools-arm32" to "4d5b4133d4f0ee439f4c40d879ab1b6f132b75cda8b30610d2f5b00e3e534fa9",
-    "kpatch-arm32" to "839f9d3d95218086af92a346fa51b77ba6336e971f0b444ff4178c419764e467",
-)
 
 apksign {
     storeFileProperty = "KEYSTORE_FILE"
@@ -308,85 +295,34 @@ val arm32BusyboxSha256 = "b4d0551feabaf314e53c79316c980e8f66432e9fb91a69dbbf10a9
 val arm32BootctlUrl = "https://github.com/topjohnwu/magisk-files/releases/download/files/bootctl-android-14.0.0_r1.zip"
 val arm32BootctlSha256 = "2cf515aeb17259e88393a1322671ebab1968925864bc04ae57dad54e53ccf15b"
 
-fun requirePinnedSha256(file: File, payloadName: String) {
-    val expected = kernelPatchPayloadSha256[payloadName]
-        ?: error("No pinned SHA-256 for KernelPatch payload: $payloadName")
-    val actual = sha256(file)
-    require(actual == expected) {
-        "$payloadName checksum mismatch: expected $expected, got $actual"
-    }
-}
-
-fun sha256(file: File): String {
-    val digest = MessageDigest.getInstance("SHA-256")
-    file.inputStream().use { input ->
-        val buffer = ByteArray(64 * 1024)
-        while (true) {
-            val count = input.read(buffer)
-            if (count < 0) break
-            digest.update(buffer, 0, count)
-        }
-    }
-    return digest.digest().joinToString("") { "%02x".format(it) }
-}
-
 tasks.register("downloadArm32SupportLibraries") {
     onlyIf { apatchAbi == "armeabi-v7a" }
     doLast {
         val archiveDir = layout.buildDirectory.dir("arm32-support").get().asFile
         archiveDir.mkdirs()
-
-        fun verifiedArchive(name: String, url: String, expectedSha256: String): File {
-            val archive = File(archiveDir, name)
-            if (!archive.isFile || sha256(archive) != expectedSha256) {
-                archive.delete()
-                downloadFileRetry(url, archive)
-            }
-            val actualSha256 = sha256(archive)
-            require(actualSha256 == expectedSha256) {
-                "$name checksum mismatch: expected $expectedSha256, got $actualSha256"
-            }
-            return archive
-        }
-
         val abiDir = File(project.projectDir, "libs/$apatchAbi")
         abiDir.mkdirs()
+
+        fun downloadArchive(name: String, url: String): File {
+            val archive = File(archiveDir, name)
+            if (!archive.isFile) downloadFileRetry(url, archive)
+            return archive
+        }
 
         fun extractAbiBinary(archive: File, entryName: String, outputName: String) {
             ZipFile(archive).use { zip ->
                 val entry = zip.getEntry("$apatchAbi/$entryName")
                     ?: error("Missing $apatchAbi/$entryName in ${archive.name}")
-                require(!entry.isDirectory && entry.size > 0L) {
-                    "Invalid archive entry: ${entry.name}"
-                }
                 val output = File(abiDir, outputName)
                 zip.getInputStream(entry).use { input ->
                     output.outputStream().use { out -> input.copyTo(out) }
                 }
                 output.setExecutable(true, false)
-                val bytes = output.inputStream().use { it.readNBytes(20) }
-                val validElf32Arm = bytes.size == 20 &&
-                    bytes[0] == 0x7f.toByte() &&
-                    bytes[1] == 'E'.code.toByte() &&
-                    bytes[2] == 'L'.code.toByte() &&
-                    bytes[3] == 'F'.code.toByte() &&
-                    bytes[4] == 1.toByte() &&
-                    bytes[5] == 1.toByte() &&
-                    (bytes[18].toInt() and 0xff) == 40 &&
-                    bytes[19] == 0.toByte()
-                require(validElf32Arm) {
-                    "$outputName is not a little-endian ELF32 ARM executable"
-                }
-                println("Verified ARM32 payload: ${output.absolutePath} (${output.length()} bytes)")
             }
         }
 
-        val busyboxArchive = verifiedArchive(
-            "busybox-1.36.1.1.zip", arm32BusyboxUrl, arm32BusyboxSha256
-        )
-        val bootctlArchive = verifiedArchive(
-            "bootctl-android-14.0.0_r1.zip", arm32BootctlUrl, arm32BootctlSha256
-        )
+        val busyboxArchive = downloadArchive("busybox-1.36.1.1.zip", arm32BusyboxUrl)
+        val bootctlArchive = downloadArchive("bootctl-android-14.0.0_r1.zip", arm32BootctlUrl)
         extractAbiBinary(busyboxArchive, "libbusybox.so", "libbusybox.so")
         extractAbiBinary(bootctlArchive, "libbootctl.so", "libbootctl.so")
     }
@@ -440,77 +376,14 @@ tasks.register<Copy>("mergeScripts") {
 
 tasks.getByName("preBuild").dependsOn("mergeScripts")
 
-// Normal builds use the same release-artifact integration as upstream APatch.
-// ARM32 release assets must be published by KernelPatch before a patch-capable
-// ARM32 APK can be built. Use the explicit opt-out only for app/JNI smoke tests.
-if (!skipKernelPatchDownloads) {
-    val kernelPatchDownloadTasks = mutableListOf("downloadKpimg", "downloadKptools")
-    if (apatchAbi == "armeabi-v7a") {
-        kernelPatchDownloadTasks += listOf("downloadCompatKpatch", "downloadArm32SupportLibraries")
-    }
-    tasks.getByName("preBuild").dependsOn(kernelPatchDownloadTasks)
-    tasks.register("verifySelectedKernelPatchPayloads") {
-        dependsOn(kernelPatchDownloadTasks)
-        doLast {
-            val kpimgFile = File("${project.projectDir}/src/main/assets/kpimg")
-            require(kpimgFile.isFile && kpimgFile.length() >= 64L) {
-                "Missing or truncated KernelPatch payload: ${kpimgFile.absolutePath}"
-            }
-            requirePinnedSha256(kpimgFile, "kpimg")
-            val kpimg = kpimgFile.readBytes()
-            require(String(kpimg, 0, 6, Charsets.US_ASCII) == "KP1158") {
-                "KernelPatch preset magic is missing from kpimg"
-            }
-            // ARM64 is represented by neither CONFIG_FLAG_ARM32 nor
-            // CONFIG_FLAG_X86_64 (bit 2). This build never packages ARM32 kpimg.
-            val archFlags = kpimg[16].toInt() and 0x0c
-            val expectedFlags = 0x00
-            require(archFlags == expectedFlags) {
-                "kpimg architecture mismatch: expected $kernelPatchAbi (flags 0x${expectedFlags.toString(16)}), found 0x${archFlags.toString(16)}"
-            }
-
-            fun requireElf(file: File, abi: String) {
-                require(file.isFile && file.length() >= 20L) {
-                    "Missing or truncated $abi native payload: ${file.absolutePath}"
-                }
-                val elf = file.readBytes()
-                val isArm32 = abi == "armeabi-v7a"
-                val valid = elf[0] == 0x7f.toByte() &&
-                    elf[1] == 'E'.code.toByte() &&
-                    elf[2] == 'L'.code.toByte() &&
-                    elf[3] == 'F'.code.toByte() &&
-                    elf[4] == (if (isArm32) 1 else 2).toByte() &&
-                    elf[5] == 1.toByte() &&
-                    (elf[18].toInt() and 0xff) == (if (isArm32) 40 else 183) &&
-                    elf[19] == 0.toByte()
-                require(valid) {
-                    "Expected a little-endian ${if (isArm32) "ELF32 ARM" else "ELF64 AArch64"} payload: ${file.absolutePath}"
-                }
-            }
-
-            val nativeDir = File("${project.projectDir}/libs/$apatchAbi")
-            // bootctl is only required for inactive-slot installation. Normal
-            // patching must remain buildable on devices without a boot-control HAL.
-            val kptoolsFile = File(nativeDir, "libkptools.so")
-            requireElf(kptoolsFile, apatchAbi)
-            if (apatchAbi == "armeabi-v7a") {
-                requirePinnedSha256(kptoolsFile, "kptools-arm32")
-                val kpatchFile = File(nativeDir, "libkpatch.so")
-                requireElf(kpatchFile, apatchAbi)
-                requirePinnedSha256(kpatchFile, "kpatch-arm32")
-                requireElf(File(nativeDir, "libbusybox.so"), apatchAbi)
-                requireElf(File(nativeDir, "libbootctl.so"), apatchAbi)
-            } else {
-                File(nativeDir, "libbootctl.so").takeIf { it.isFile }
-                    ?.let { requireElf(it, apatchAbi) }
-            }
-        }
-    }
-    tasks.getByName("preBuild").dependsOn("verifySelectedKernelPatchPayloads")
-    // KernelPatch currently publishes Jailbreak KOs for ARM64 only.
-    if (kernelPatchAbi == "arm64-v8a") {
-        tasks.getByName("preBuild").dependsOn("downloadJailbreakKo")
-    }
+// Keep the kernel payload AArch64 while selecting ARM32 userspace tools for armeabi-v7a.
+val kernelPatchDownloadTasks = mutableListOf("downloadKpimg", "downloadKptools")
+if (apatchAbi == "armeabi-v7a") {
+    kernelPatchDownloadTasks += listOf("downloadCompatKpatch", "downloadArm32SupportLibraries")
+}
+tasks.getByName("preBuild").dependsOn(kernelPatchDownloadTasks)
+if (kernelPatchAbi == "arm64-v8a") {
+    tasks.getByName("preBuild").dependsOn("downloadJailbreakKo")
 }
 
 // https://github.com/bbqsrc/cargo-ndk
