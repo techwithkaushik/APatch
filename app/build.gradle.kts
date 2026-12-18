@@ -29,8 +29,8 @@ val kernelPatchVersion: String = rootProject.extra["kernelPatchVersion"] as Stri
 val kernelPatchReleaseRepo: String = providers.gradleProperty("kernelPatchReleaseRepo")
     .orElse("techwithkaushik/KernelPatch").get()
 val kernelPatchReleaseBaseUrl: String = "https://github.com/$kernelPatchReleaseRepo/releases/download"
-// Select one Android ABI per build. Defaults to the original ARM64 behavior.
-val apatchAbi: String = providers.gradleProperty("apatchAbi").orElse("arm64-v8a").get()
+// This branch builds the ARM32 Android userspace APK by default.
+val apatchAbi: String = providers.gradleProperty("apatchAbi").orElse("armeabi-v7a").get()
 val apdRustTarget: String = when (apatchAbi) {
     "arm64-v8a" -> "aarch64-linux-android"
     "armeabi-v7a" -> "armv7-linux-androideabi"
