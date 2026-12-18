@@ -11,6 +11,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.OutputStreamWriter
 import java.io.RandomAccessFile
+import kotlin.concurrent.thread
 
 object PkgConfig {
     private const val TAG = "PkgConfig"
@@ -85,7 +86,7 @@ object PkgConfig {
             HashMap()
         }
 
-    private fun writeConfigs(configs: HashMap<Int, Config>): Boolean {
+    private fun writeConfigs(configs: HashMap<Int, Config>) {
         val file = File(APApplication.PACKAGE_CONFIG_FILE)
         if (!file.parentFile?.exists()!!) file.parentFile?.mkdirs()
         // Write to a sibling temp file then rename into place: a concurrent
@@ -111,13 +112,10 @@ object PkgConfig {
                 // Don't leave a stale tmp behind to confuse the next write or
                 // a manual inspection; the original file is still intact.
                 tmp.delete()
-                return false
             }
-            return true
         } catch (e: Exception) {
             Log.e(TAG, "Failed to write package configs", e)
             tmp.delete()
-            return false
         }
     }
 
@@ -144,34 +142,28 @@ object PkgConfig {
         }
     }
 
-    /**
-     * Persist a grant/revoke before returning to the caller.
-     *
-     * The previous fire-and-forget thread allowed the UI/root operation to finish
-     * while package_config was still unwritten. A quick reboot could therefore
-     * reload an old allow=1 entry and silently restore a revoked grant.
-     * SuRepository calls this from its IO dispatcher, so no extra thread is needed.
-     */
-    fun changeConfig(config: Config): Boolean {
-        return synchronized(PkgConfig.javaClass) {
-            if (!Natives.su()) {
-                Log.e(TAG, "su failed, abort change config")
-                return@synchronized false
-            }
-            withConfigLock {
-                val configs = readConfigs()
-                val uid = config.profile.uid
-                // Root App should not be excluded
-                if (config.allow == 1) {
-                    config.exclude = 0
+    fun changeConfig(config: Config) {
+        thread {
+            synchronized(PkgConfig.javaClass) {
+                if (!Natives.su()) {
+                    Log.e(TAG, "su failed, abort change config")
+                    return@synchronized
                 }
-                if (config.allow == 0 && configs[uid] != null && config.exclude != 0) {
-                    configs.remove(uid)
-                } else {
-                    Log.d(TAG, "change config: $config")
-                    configs[uid] = config
+                withConfigLock {
+                    val configs = readConfigs()
+                    val uid = config.profile.uid
+                    // Root App should not be excluded
+                    if (config.allow == 1) {
+                        config.exclude = 0
+                    }
+                    if (config.allow == 0 && configs[uid] != null && config.exclude != 0) {
+                        configs.remove(uid)
+                    } else {
+                        Log.d(TAG, "change config: $config")
+                        configs[uid] = config
+                    }
+                    writeConfigs(configs)
                 }
-                writeConfigs(configs)
             }
         }
     }
