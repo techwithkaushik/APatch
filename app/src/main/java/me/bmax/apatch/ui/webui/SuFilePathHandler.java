@@ -266,7 +266,7 @@ public final class SuFilePathHandler implements WebViewAssetLoader.PathHandler {
 
     private static File getCanonicalFileIfChild(@NonNull File parent, @NonNull String child,
                                                  @NonNull Shell shell) throws IOException {
-        if (child.isEmpty() || child.startsWith("/") || child.indexOf('\\0') >= 0) {
+        if (child.isEmpty() || child.startsWith("/") || child.indexOf('\0') >= 0) {
             return null;
         }
         String parentPath = getDirectoryPath(parent.getPath());
