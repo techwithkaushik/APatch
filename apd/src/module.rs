@@ -52,10 +52,6 @@ fn exec_install_script(module_file: &str, is_metamodule: bool, module_id: &str) 
     let result = Command::new(assets::BUSYBOX_PATH)
         .args(["sh", "-c", &install_script])
         .envs(get_common_script_envs(Some(module_id)))
-        // This command is invoked after Android boot has completed. Force
-        // Magisk-compatible boot-mode installation so ZIP contents always
-        // land in modules_update and are activated transactionally at reboot.
-        .env("BOOTMODE", "true")
         .env("OUTFD", "1")
         .env("ZIPFILE", realpath)
         .status()?;
@@ -70,75 +66,29 @@ pub fn handle_updated_modules() -> Result<()> {
             return Ok(());
         }
 
-        let Some(name) = updated_module.file_name() else {
-            return Ok(());
-        };
-        let module_dir = modules_root.join(name);
-        let module_id = name.to_string_lossy();
-        let backup_dir = modules_root.join(format!(".{module_id}.apatch-backup"));
-
-        // Recover an interrupted previous swap. If the new module is already
-        // in place, the backup is stale; otherwise restore the old module
-        // before trying the staged update again.
-        if backup_dir.exists() {
+        if let Some(name) = updated_module.file_name() {
+            let module_dir = modules_root.join(name);
+            let mut disabled = false;
+            let mut removed = false;
             if module_dir.exists() {
-                remove_dir_all(&backup_dir).with_context(|| {
-                    format!("Failed to remove stale module backup {}", backup_dir.display())
-                })?;
-            } else {
-                std::fs::rename(&backup_dir, &module_dir).with_context(|| {
-                    format!("Failed to restore module backup {}", backup_dir.display())
-                })?;
+                // If the old module is disabled, we need to also disable the new one
+                disabled = module_dir.join(defs::DISABLE_FILE_NAME).exists();
+                removed = module_dir.join(defs::REMOVE_FILE_NAME).exists();
+                remove_dir_all(&module_dir)?;
             }
-        }
-
-        let mut disabled = false;
-        let mut removed = false;
-        if module_dir.exists() {
-            disabled = module_dir.join(defs::DISABLE_FILE_NAME).exists();
-            removed = module_dir.join(defs::REMOVE_FILE_NAME).exists();
-        }
-
-        // Preserve old state on the staged directory before swapping. If a
-        // marker cannot be written, leave the active module untouched.
-        if removed {
-            ensure_file_exists(updated_module.join(defs::REMOVE_FILE_NAME))
-                .context("Failed to preserve pending module removal")?;
-        } else if disabled {
-            ensure_file_exists(updated_module.join(defs::DISABLE_FILE_NAME))
-                .context("Failed to preserve disabled module state")?;
-        }
-
-        // Move the active module aside first. If promoting the staged module
-        // fails, restore the original directory instead of losing the module.
-        if module_dir.exists() {
-            std::fs::rename(&module_dir, &backup_dir).with_context(|| {
-                format!("Failed to stage old module {}", module_dir.display())
-            })?;
-        }
-
-        if let Err(error) = std::fs::rename(updated_module, &module_dir) {
-            if backup_dir.exists() {
-                if let Err(restore_error) = std::fs::rename(&backup_dir, &module_dir) {
-                    return Err(anyhow!(
-                        "Failed to promote staged module {}: {}; also failed to restore old module: {}",
-                        module_id,
-                        error,
-                        restore_error
-                    ));
+            std::fs::rename(updated_module, &module_dir)?;
+            if removed {
+                let path = module_dir.join(defs::REMOVE_FILE_NAME);
+                if let Err(e) = ensure_file_exists(&path) {
+                    warn!("Failed to create {}: {e}", path.display());
+                }
+            } else if disabled {
+                let path = module_dir.join(defs::DISABLE_FILE_NAME);
+                if let Err(e) = ensure_file_exists(&path) {
+                    warn!("Failed to create {}: {e}", path.display());
                 }
             }
-            return Err(error).with_context(|| {
-                format!("Failed to promote staged module {}", module_id)
-            });
         }
-
-        if backup_dir.exists() {
-            remove_dir_all(&backup_dir).with_context(|| {
-                format!("Failed to remove old module backup {}", backup_dir.display())
-            })?;
-        }
-        info!("Applied staged module: {}", module_dir.display());
         Ok(())
     })?;
     Ok(())
@@ -357,7 +307,6 @@ pub fn load_system_prop() -> Result<()> {
 }
 
 pub fn prune_modules() -> Result<()> {
-    let mut remove_errors = Vec::new();
     foreach_module(ModuleType::All, |module| {
         fs::remove_file(module.join(defs::UPDATE_FILE_NAME)).ok();
         if !module.join(defs::REMOVE_FILE_NAME).exists() {
@@ -396,22 +345,13 @@ pub fn prune_modules() -> Result<()> {
             warn!("Failed to clear configs for {module_id}: {e}");
         }
 
-        // Finally remove the module directory. Collect failures so one
-        // protected file does not prevent other marked modules from being
-        // removed, but report an error to the caller instead of claiming
-        // that pruning completed successfully.
+        // Finally remove the module directory
         if let Err(e) = remove_dir_all(module) {
-            let message = format!("{}: {e}", module.display());
-            warn!("Failed to remove module: {message}");
-            remove_errors.push(message);
+            warn!("Failed to remove {}: {e}", module.display());
         }
 
         Ok(())
     })?;
-
-    if !remove_errors.is_empty() {
-        bail!("Failed to remove module(s): {}", remove_errors.join("; "));
-    }
 
     // clean up metamodule record if none remain
     let has_remaining = std::fs::read_dir(defs::MODULE_DIR)?
@@ -495,12 +435,10 @@ fn _install_module(zip: &str) -> Result<()> {
 
     let modules_dir = Path::new(defs::MODULE_DIR);
     let modules_update_dir = Path::new(defs::MODULE_UPDATE_DIR);
-    ensure_dir_exists(modules_dir).context("Failed to create modules folder")?;
-    ensure_dir_exists(modules_update_dir).context("Failed to create modules_update folder")?;
-    #[cfg(unix)]
-    {
-        fs::set_permissions(modules_dir, fs::Permissions::from_mode(0o700))?;
-        fs::set_permissions(modules_update_dir, fs::Permissions::from_mode(0o700))?;
+    if !Path::new(modules_dir).exists() {
+        fs::create_dir(modules_dir).expect("Failed to create modules folder");
+        let permissions = fs::Permissions::from_mode(0o700);
+        fs::set_permissions(modules_dir, permissions).expect("Failed to set permissions");
     }
 
     if is_metamodule {
@@ -541,17 +479,16 @@ fn _install_module(zip: &str) -> Result<()> {
         let permissions = fs::Permissions::from_mode(0o700);
         fs::set_permissions(module_dir.clone(), permissions).expect("Failed to set permissions");
     }
-    // installer.sh owns extraction and applies the standard Magisk
-    // installer semantics. Pre-extracting with zip::extract() here was
-    // redundant: installer.sh removes MODPATH before extracting again, and
-    // could leave a partial modules_update tree if extraction failed.
+    // unzip the image and move it to modules_update/<id> dir
+    let file = fs::File::open(zip)?;
+    let mut archive = zip::ZipArchive::new(file)?;
+    archive.extract(&_module_update_dir)?;
+
     println!("- Running module installer");
     exec_install_script(zip, is_metamodule, module_id)?;
 
     // set permission and selinux context for $MOD/system
-    // BOOTMODE=true installs into modules_update; restorecon must target
-    // the staged module, not the old active module directory.
-    let module_system_dir = modules_update_dir.join(module_id).join("system");
+    let module_system_dir = PathBuf::from(module_dir.clone()).join("system");
     if module_system_dir.exists() {
         #[cfg(unix)]
         fs::set_permissions(&module_system_dir, fs::Permissions::from_mode(0o755))?;
@@ -573,48 +510,37 @@ pub fn install_module(zip: &str) -> Result<()> {
 }
 
 pub fn _uninstall_module(id: &str, update_dir: &str) -> Result<()> {
-    let id_re = regex_lite::Regex::new(r"^[a-zA-Z][a-zA-Z0-9._-]+$")?;
-    ensure!(id_re.is_match(id), "Invalid module id: {id}");
-
     let dir = Path::new(update_dir);
-    ensure!(dir.is_dir(), "No module installed");
+    ensure!(dir.exists(), "No module installed");
 
-    let mut found = false;
-    for entry in fs::read_dir(dir)? {
-        let path = entry?.path();
+    // iterate the modules_update dir, find the module to be removed
+    let dir = fs::read_dir(dir)?;
+    for entry in dir.flatten() {
+        let path = entry.path();
         let module_prop = path.join("module.prop");
-        if !module_prop.is_file() {
+        if !module_prop.exists() {
             continue;
         }
-        let content = fs::read(&module_prop)?;
+        let content = fs::read(module_prop)?;
         let module_id = parse_properties(&content).remove("id").unwrap_or_default();
-        if module_id == id {
-            ensure_file_exists(path.join(defs::REMOVE_FILE_NAME))
-                .with_context(|| format!("Failed to mark module {id} for removal"))?;
-            found = true;
+        if module_id.eq(id) {
+            let remove_file = path.join(defs::REMOVE_FILE_NAME);
+            fs::File::create(remove_file).with_context(|| "Failed to create remove file.")?;
             break;
         }
     }
-    ensure!(found, "Module not found: {id}");
 
-    // If a replacement ZIP is already staged, carry the remove request into
-    // that staged copy as well. Otherwise handle_updated_modules() could
-    // replace the old directory and silently lose the pending removal.
-    if update_dir != defs::MODULE_UPDATE_DIR {
-        let staged = Path::new(defs::MODULE_UPDATE_DIR).join(id);
-        if staged.join("module.prop").is_file() {
-            let content = fs::read(staged.join("module.prop"))?;
-            let staged_id = parse_properties(&content).remove("id").unwrap_or_default();
-            if staged_id == id {
-                ensure_file_exists(staged.join(defs::REMOVE_FILE_NAME))
-                    .with_context(|| format!("Failed to mark staged module {id} for removal"))?;
-            }
+    // santity check
+    let target_module_path = format!("{update_dir}/{id}");
+    let target_module = Path::new(&target_module_path);
+    if target_module.exists() {
+        let remove_file = target_module.join(defs::REMOVE_FILE_NAME);
+        if !remove_file.exists() {
+            fs::File::create(remove_file).with_context(|| "Failed to create remove file.")?;
         }
     }
 
-    // Propagate marker errors instead of reporting a successful uninstall
-    // when the filesystem operation actually failed.
-    mark_module_state(id, defs::REMOVE_FILE_NAME, true)?;
+    let _ = mark_module_state(id, defs::REMOVE_FILE_NAME, true);
     Ok(())
 }
 pub fn uninstall_module(id: &str) -> Result<()> {
@@ -624,23 +550,30 @@ pub fn uninstall_module(id: &str) -> Result<()> {
 }
 
 pub fn _undo_uninstall_module(id: &str, update_dir: &str) -> Result<()> {
-    let id_re = regex_lite::Regex::new(r"^[a-zA-Z][a-zA-Z0-9._-]+$")?;
-    ensure!(id_re.is_match(id), "Invalid module id: {id}");
+    let dir = Path::new(update_dir);
+    ensure!(dir.exists(), "No module installed");
 
     let mut found = false;
-    for root in [update_dir, defs::MODULE_UPDATE_DIR] {
-        let module_dir = Path::new(root).join(id);
-        let module_prop = module_dir.join("module.prop");
-        let remove_file = module_dir.join(defs::REMOVE_FILE_NAME);
-        if module_prop.is_file() && remove_file.exists() {
-            fs::remove_file(&remove_file)
-                .with_context(|| format!("Failed to clear {}", remove_file.display()))?;
+    for entry in fs::read_dir(dir)?.flatten() {
+        let path = entry.path();
+        let module_prop = path.join("module.prop");
+        if !module_prop.exists() {
+            continue;
+        }
+
+        let content = fs::read(&module_prop)?;
+        let module_id = parse_properties(&content).remove("id").unwrap_or_default();
+        if module_id == id {
+            let remove_file = path.join(defs::REMOVE_FILE_NAME);
+            fs::remove_file(remove_file).with_context(|| "Failed to remove removefile.")?;
             found = true;
+            break;
         }
     }
 
-    ensure!(found, "No pending removal found for module: {id}");
-    mark_module_state(id, defs::REMOVE_FILE_NAME, false)?;
+    ensure!(found, "Module not found");
+
+    let _ = mark_module_state(id, defs::REMOVE_FILE_NAME, false);
     Ok(())
 }
 pub fn undo_uninstall_module(id: &str) -> Result<()> {
