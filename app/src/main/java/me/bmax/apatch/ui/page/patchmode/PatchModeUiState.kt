@@ -19,7 +19,6 @@ data class PatchModeUiState(
     val isProbing: Boolean = true,
     val rootAvailable: Boolean = false,
     val isAbDevice: Boolean = false,
-    val bootctlAvailable: Boolean = false,
     val jailbreakBlocked: Boolean = false,
     val selectedOption: InstallMethod? = null,
     val selectedUri: Uri? = null,
