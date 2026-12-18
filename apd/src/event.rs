@@ -9,8 +9,6 @@ use notify::{
 use signal_hook::{consts::signal::*, iterator::Signals};
 use std::{
     env, fs,
-    fs::OpenOptions,
-    io::Write,
     os::unix::{fs::PermissionsExt, process::CommandExt},
     path::{Path, PathBuf},
     process::Command,
@@ -42,44 +40,18 @@ pub fn report_kernel(superkey: Option<String>, event: &str, state: &str) {
     }
 }
 
-/// Persist post-fs-data checkpoints before any fallible boot operation.
-/// Android logcat/kernel ring buffers may roll over before a bugreport is collected.
-fn post_fs_checkpoint(stage: &str) {
-    let result = (|| -> std::io::Result<()> {
-        fs::create_dir_all(defs::APATCH_LOG_FOLDER)?;
-        // This helper creates the log directory before the regular log setup
-        // runs. Enforce APatch's private directory mode here as well, otherwise
-        // the later "if missing" chmod is skipped and umask(0) leaves it open.
-        fs::set_permissions(
-            defs::APATCH_LOG_FOLDER,
-            fs::Permissions::from_mode(0o700),
-        )?;
-        let path = Path::new(defs::APATCH_LOG_FOLDER).join("post-fs-data.trace");
-        let mut file = OpenOptions::new().create(true).append(true).open(path)?;
-        writeln!(file, "{stage}")?;
-        file.sync_data()?;
-        Ok(())
-    })();
-    if let Err(e) = result {
-        warn!("post-fs checkpoint '{stage}' could not be persisted: {e}");
-    }
-}
-
 pub fn on_post_data_fs(superkey: Option<String>) -> Result<()> {
     utils::umask(0);
-    post_fs_checkpoint("entered post-fs-data");
     report_kernel(superkey.clone(), "post-fs-data", "before");
     use std::process::Stdio;
     #[cfg(unix)]
     init_load_su_path(&superkey);
-    post_fs_checkpoint("su path initialized; building live sepolicy");
 
     let mut sepol = get_policy_main(&["magiskpolicy".to_string(), "--live".to_string()])?;
     sepol.magisk_rules();
     sepol
         .to_file("/sys/fs/selinux/load")
         .context("Cannot apply policy")?;
-    post_fs_checkpoint("live sepolicy applied");
 
     info!("Re-privilege apd profile after injecting sepolicy");
     supercall::privilege_apd_profile(&superkey);
@@ -102,10 +74,9 @@ pub fn on_post_data_fs(superkey: Option<String>) -> Result<()> {
         fs::set_permissions(defs::APATCH_LOG_FOLDER, permissions)
             .expect("Failed to set permissions");
     }
-    // Rotate only captured log streams. The post-fs-data trace is a
-    // boot checkpoint and must remain available even if a later stage fails.
     let command_string = format!(
-        "rm -f {0}*.old.log; for file in {0}logcat.log {0}dmesg.log; do [ -f \"$file\" ] && mv \"$file\" \"$file.old.log\"; done",
+        "rm -rf {}*.old.log; for file in {}*; do mv \"$file\" \"$file.old.log\"; done",
+        defs::APATCH_LOG_FOLDER,
         defs::APATCH_LOG_FOLDER
     );
     let mut args = vec!["-c", &command_string];
@@ -188,14 +159,10 @@ pub fn on_post_data_fs(superkey: Option<String>) -> Result<()> {
     let module_dir = defs::MODULE_DIR; // run modules place
     let module_update_flag = Path::new(defs::WORKING_DIR).join(defs::UPDATE_FILE_NAME); // if update ,there will be renewed modules file
     assets::ensure_binaries().with_context(|| "binary missing")?;
-    post_fs_checkpoint("APatch binaries verified");
 
     if Path::new(defs::MODULE_UPDATE_DIR).exists() {
-        post_fs_checkpoint("modules_update exists; applying updated modules");
-        module::handle_updated_modules().context("Failed to move updated modules into place")?;
-        post_fs_checkpoint("updated modules moved; removing modules_update directory");
-        fs::remove_dir_all(module_update_dir).context("Failed to remove modules_update directory")?;
-        post_fs_checkpoint("modules_update directory removed");
+        module::handle_updated_modules()?;
+        fs::remove_dir_all(module_update_dir)?;
     }
 
     if safe_mode {
@@ -206,12 +173,8 @@ pub fn on_post_data_fs(superkey: Option<String>) -> Result<()> {
         return Ok(());
     }
 
-    post_fs_checkpoint("pruning modules");
     if let Err(e) = module::prune_modules() {
         warn!("prune modules failed: {}", e);
-        post_fs_checkpoint("module pruning failed");
-    } else {
-        post_fs_checkpoint("module pruning completed");
     }
 
     if let Err(e) = restorecon::restorecon() {
@@ -247,7 +210,6 @@ pub fn on_post_data_fs(superkey: Option<String>) -> Result<()> {
 
     env::set_current_dir("/").with_context(|| "failed to chdir to /")?;
     report_kernel(superkey, "post-fs-data", "after");
-    post_fs_checkpoint("post-fs-data completed");
     Ok(())
 }
 
@@ -290,67 +252,34 @@ pub fn on_services(superkey: Option<String>) -> Result<()> {
     Ok(())
 }
 
-fn boot_completed_checkpoint(stage: &str) {
-    let result = (|| -> std::io::Result<()> {
-        fs::create_dir_all(defs::APATCH_LOG_FOLDER)?;
-        fs::set_permissions(
-            defs::APATCH_LOG_FOLDER,
-            fs::Permissions::from_mode(0o700),
-        )?;
-        let path = Path::new(defs::APATCH_LOG_FOLDER).join("boot-completed.trace");
-        let mut file = OpenOptions::new().create(true).append(true).open(path)?;
-        writeln!(file, "{stage}")?;
-        file.sync_data()?;
-        Ok(())
-    })();
-    if let Err(e) = result {
-        warn!("boot-completed checkpoint '{stage}' could not be persisted: {e}");
-    }
-}
-
-fn run_uid_monitor() -> Result<()> {
+fn run_uid_monitor() {
     info!("Trigger run_uid_monitor!");
 
-    let mut command = Command::new("/data/adb/apd");
-    command.process_group(0);
-    unsafe {
-        command.pre_exec(|| {
-            switch_cgroups();
-            Ok(())
-        });
+    let mut command = &mut Command::new("/data/adb/apd");
+    {
+        command = command.process_group(0);
+        command = unsafe {
+            command.pre_exec(|| {
+                // ignore the error?
+                switch_cgroups();
+                Ok(())
+            })
+        };
     }
-    command.arg("uid-listener");
+    command = command.arg("uid-listener");
+
     command
         .spawn()
-        .context("[run_uid_monitor] Failed to spawn uid listener")?;
-    Ok(())
-}
-
-fn refresh_package_permissions() {
-    // Do the first refresh in the boot-completed process, before detaching
-    // the long-running watcher. This guarantees a one-shot restore even if
-    // spawning the listener later fails.
-    let mutex = Arc::new(Mutex::new(()));
-    refresh_ap_package_list(c"su", &mutex);
-    report_kernel(None, "uid_listener", "initial-package-list-loaded");
+        .map(|_| ())
+        .expect("[run_uid_monitor] Failed to run uid monitor");
 }
 
 pub fn on_boot_completed(superkey: Option<String>) -> Result<()> {
     info!("on_boot_completed triggered!");
-    boot_completed_checkpoint("entered boot-completed");
 
     run_stage("boot-completed", superkey, false);
-    boot_completed_checkpoint("boot-completed scripts finished");
 
-    refresh_package_permissions();
-    boot_completed_checkpoint("persisted package permissions replayed");
-
-    if let Err(e) = run_uid_monitor() {
-        boot_completed_checkpoint("uid listener spawn failed");
-        warn!("Failed to start uid listener: {e:#}");
-        return Err(e);
-    }
-    boot_completed_checkpoint("uid listener spawned");
+    run_uid_monitor();
     Ok(())
 }
 
@@ -399,9 +328,6 @@ pub fn start_uid_listener() -> Result<()> {
 
     watcher.watch(dir.as_ref(), RecursiveMode::NonRecursive)?;
 
-    // The initial package-config replay runs synchronously in
-    // on_boot_completed before this watcher is spawned. Here we only process
-    // subsequent PackageManager changes.
     let mut debounce = false;
     while let Ok(delayed) = rx.recv() {
         if delayed {
@@ -464,8 +390,7 @@ pub fn soft_reboot(superkey: Option<String>) -> Result<()> {
     // A real boot fires boot-completed once the framework is up; do the same.
     wait_boot_completed(Duration::from_secs(120));
     run_stage("boot-completed", superkey, false);
-    refresh_package_permissions();
-    run_uid_monitor()?;
+    run_uid_monitor();
 
     Ok(())
 }
