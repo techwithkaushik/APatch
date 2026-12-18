@@ -157,7 +157,14 @@ static inline long sc_su_task(const char *key, pid_t tid, struct su_profile *pro
 static inline long sc_kstorage_write(const char *key, int gid, long did, void *data, int offset, int dlen)
 {
     if (!key || !key[0]) return -EINVAL;
+#if __SIZEOF_LONG__ == 4
+    // AArch32 syscall words cannot carry the packed 64-bit offset/length.
+    // APatch's exclude-list storage always uses offset zero.
+    if (offset != 0 || dlen <= 0) return -EINVAL;
+    long ret = syscall(__NR_supercall, key, ver_and_cmd(key, SUPERCALL_KSTORAGE_WRITE), gid, did, data, (long)dlen);
+#else
     long ret = syscall(__NR_supercall, key, ver_and_cmd(key, SUPERCALL_KSTORAGE_WRITE), gid, did, data, (((long)offset << 32) | dlen));
+#endif
     return ret;
 }
 
@@ -174,7 +181,13 @@ static inline long sc_kstorage_write(const char *key, int gid, long did, void *d
 static inline long sc_kstorage_read(const char *key, int gid, long did, void *out_data, int offset, int dlen)
 {
     if (!key || !key[0]) return -EINVAL;
+#if __SIZEOF_LONG__ == 4
+    // Match the ARM32 kstorage-write ABI: only zero-offset reads are supported.
+    if (offset != 0 || dlen <= 0) return -EINVAL;
+    long ret = syscall(__NR_supercall, key, ver_and_cmd(key, SUPERCALL_KSTORAGE_READ), gid, did, out_data, (long)dlen);
+#else
     long ret = syscall(__NR_supercall, key, ver_and_cmd(key, SUPERCALL_KSTORAGE_READ), gid, did, out_data, (((long)offset << 32) | dlen));
+#endif
     return ret;
 }
 
