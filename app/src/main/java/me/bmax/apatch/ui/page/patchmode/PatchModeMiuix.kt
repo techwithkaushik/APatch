@@ -158,13 +158,13 @@ fun PatchModeMiuix(viewModel: PatchModeViewModel = viewModel()) {
             }
 
             // mode
-            val radioOptions = remember(state.rootAvailable, state.isAbDevice, state.bootctlAvailable) {
+            val radioOptions = remember(state.rootAvailable, state.isAbDevice) {
                 buildList {
                     add(InstallMethod.SelectFile())
                     add(InstallMethod.ExtractOtaUrl)
                     if (state.rootAvailable) {
                         add(InstallMethod.DirectInstall)
-                        if (state.isAbDevice && state.bootctlAvailable) add(InstallMethod.DirectInstallToInactiveSlot)
+                        if (state.isAbDevice) add(InstallMethod.DirectInstallToInactiveSlot)
                     }
                 }
             }
