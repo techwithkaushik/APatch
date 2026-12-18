@@ -107,28 +107,65 @@ public final class SuFilePathHandler implements WebViewAssetLoader.PathHandler {
             mContext = context;
             mInsetsSupplier = insetsSupplier;
             mOnInsetsRequestedListener = onInsetsRequestedListener;
-            mDirectory = new File(getCanonicalDirPath(directory));
-            if (!isAllowedInternalStorageDir(context)) {
-                throw new IllegalArgumentException("The given directory \"" + directory
-                        + "\" doesn't exist under an allowed app internal storage directory");
-            }
             mShell = APatchCliKt.createRootShell(true);
+            String canonicalDirectory = canonicalizePath(directory.getAbsolutePath(), mShell);
+            mDirectory = new File(getDirectoryPath(canonicalDirectory));
+            if (!isAllowedInternalStorageDir()) {
+                mShell.close();
+                throw new IllegalArgumentException("The given directory is not an allowed module WebUI directory: "
+                        + directory.getPath());
+            }
         } catch (IOException e) {
+            try {
+                mShell.close();
+            } catch (IOException ignored) {
+                // Best-effort cleanup after path resolution failed.
+            }
             throw new IllegalArgumentException(
                     "Failed to resolve the canonical path for the given directory: "
                             + directory.getPath(), e);
         }
     }
 
-    private boolean isAllowedInternalStorageDir(@NonNull Context context) throws IOException {
-        String dir = getCanonicalDirPath(mDirectory);
+    private boolean isAllowedInternalStorageDir() {
+        String dir = mDirectory.getPath();
 
         for (String forbiddenPath : FORBIDDEN_DATA_DIRS) {
-            if (dir.startsWith(forbiddenPath)) {
+            if (dir.equals(forbiddenPath) || dir.startsWith(forbiddenPath + "/")) {
                 return false;
             }
         }
         return true;
+    }
+
+    /**
+     * Resolve paths with the already-authorized root shell. Java File canonicalization runs
+     * in the unprivileged Manager process and cannot traverse /data/adb/modules on devices
+     * where that parent directory is mode 0700.
+     */
+    private static String canonicalizePath(@NonNull String path, @NonNull Shell shell)
+            throws IOException {
+        java.util.ArrayList<String> out = new java.util.ArrayList<>();
+        java.util.ArrayList<String> err = new java.util.ArrayList<>();
+        String command = "/system/bin/readlink -f " + shellQuote(path);
+        Shell.Result result = shell.newJob().add(command).to(out, err).exec();
+        if (!result.isSuccess() || out.isEmpty()) {
+            throw new IOException("Unable to resolve path as root: " + path + ": "
+                    + String.join("\n", err));
+        }
+        String canonical = out.get(0).trim();
+        if (canonical.isEmpty() || !canonical.startsWith("/")) {
+            throw new IOException("Invalid canonical path returned for: " + path);
+        }
+        return canonical;
+    }
+
+    private static String shellQuote(@NonNull String value) {
+        return "'" + value.replace("'", "'\\''") + "'";
+    }
+
+    private static String getDirectoryPath(@NonNull String path) {
+        return path.endsWith("/") ? path : path + "/";
     }
 
     /**
@@ -195,7 +232,7 @@ public final class SuFilePathHandler implements WebViewAssetLoader.PathHandler {
             );
         }
         try {
-            File file = getCanonicalFileIfChild(mDirectory, path);
+            File file = getCanonicalFileIfChild(mDirectory, path, mShell);
             if (file != null) {
                 InputStream is = openFile(file, mShell);
                 String mimeType = guessMimeType(path);
@@ -224,6 +261,20 @@ public final class SuFilePathHandler implements WebViewAssetLoader.PathHandler {
         if (childCanonicalPath.startsWith(parentCanonicalPath)) {
             return new File(childCanonicalPath);
         }
+        return null;
+    }
+
+    private static File getCanonicalFileIfChild(@NonNull File parent, @NonNull String child,
+                                                 @NonNull Shell shell) throws IOException {
+        if (child.isEmpty() || child.startsWith("/") || child.indexOf('\\0') >= 0) {
+            return null;
+        }
+        String parentPath = getDirectoryPath(parent.getPath());
+        String childPath = canonicalizePath(new File(parent, child).getAbsolutePath(), shell);
+        if (childPath.startsWith(parentPath)) {
+            return new File(childPath);
+        }
+        Log.e(TAG, "The requested file resolves outside the mounted directory: " + child);
         return null;
     }
 
